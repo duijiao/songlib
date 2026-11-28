@@ -2136,3 +2136,13 @@ html.elder .sl-more-wrap { display: none !important; }
 .wg-t { min-width: 3em; }
 .wg-key { max-width: 40px; }
 .wg-tc { font-size: 11px; padding: 1px 5px; }
+
+/* 本周卡片 2×2：歌名加粗、最多两行不截断、每行等高；奇数首时空位放「查看上周」按钮（进最近使用）；整体一条竖线 */
+.song-lib-weekgrid { position: relative; gap: 0; padding: 0; grid-auto-rows: 1fr; }
+.wg-item { padding: 12px 14px; gap: 9px; align-items: center; }
+.wg-t { font-weight: 700; color: var(--text-1, #1b2b26); line-height: 1.35; white-space: normal; overflow: hidden; text-overflow: clip; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow-wrap: anywhere; }
+.wg-item:active { background: var(--primary-light); }
+.wg-more { justify-content: flex-start; color: var(--primary); font-size: 14px; font-weight: 600; }
+.wg-more-ic { flex: none; width: 26px; height: 26px; border: 1.5px dashed var(--primary); border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 15px; }
+.wg-more-t { min-width: 0; }
+.song-lib-weekgrid:has(.wg-item:nth-child(2))::before { content: ""; position: absolute; left: 50%; top: 10px; bottom: 10px; width: 1px; background: var(--border-soft, rgba(0,0,0,0.1)); pointer-events: none; }

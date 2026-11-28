@@ -2656,16 +2656,9 @@ function songLibRecentCardHtml(w){
     teachItems.map(({ s, i }) => `<button type="button" class="song-lib-teachchip" onclick="songLibRecentOpenDetail('${w.key}',${i})">${escapeHtml(s.title)}</button>`).join('')
   }</div>` : '';
   const asGrid = w.layout === 'grid';   // 首页本周卡片可选「2×2 序号」样式；默认仍是缩略图
-  // 调：这周选用的那张谱对应的调；对不上就取这首歌的第一个调；没填调名就不显示
-  const keyOf = s => {
-    const e = findSongLibEntryByTitle(s.title), ks = e && Array.isArray(e.keys) ? e.keys.filter(Boolean) : [];
-    const k = (s.src && ks.find(x => x.src === s.src)) || ks[0];
-    return k && k.label ? String(k.label).trim() : '';
-  };
   const gridHtml = asGrid ? `<div class="song-lib-weekgrid">${w.items.map(({ s, i }, n) => {
-    const kl = keyOf(s);
-    return `<button type="button" class="wg-item" title="${escapeHtml(s.title)}${kl ? '（' + escapeHtml(kl) + '）' : ''}" onclick="${openFn}('${w.key}',${i})"><span class="wg-n">${n + 1}</span><span class="wg-t">${highlightKeyword(s.title, songLibSearchKeyword)}</span>${s.teach ? '<span class="wg-tc">教歌</span>' : ''}${kl ? `<span class="wg-key">${escapeHtml(kl)}</span>` : ''}</button>`;
-  }).join('')}</div>` : '';
+    return `<button type="button" class="wg-item" title="${escapeHtml(s.title)}" onclick="${openFn}('${w.key}',${i})"><span class="wg-n">${n + 1}</span><span class="wg-t">${highlightKeyword(s.title, songLibSearchKeyword)}</span>${s.teach ? '<span class="wg-tc">教歌</span>' : ''}</button>`;
+  }).join('')}${w.items.length % 2 === 1 ? '<button type="button" class="wg-item wg-more" onclick="setSongLibTab(\'recent\')"><span class="wg-more-ic"><i class="ti ti-history"></i></span><span class="wg-more-t">查看上周</span></button>' : ''}</div>` : '';
   return `<section class="song-lib-weekcard${w.key === w.curKey ? ' current' : ''}">
     <div class="song-lib-weekhead">
       <div class="song-lib-weekhead-l"><span class="song-lib-weektitle">${title}</span><span class="song-lib-weekdate">${d.getMonth()+1}月${d.getDate()}日</span><span class="song-lib-weekcount">· ${w.items.length} 首</span></div>
