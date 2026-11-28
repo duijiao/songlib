@@ -1943,9 +1943,10 @@ html.elder .sl-more-wrap { display: none !important; }
 .song-lib-page.tab-home:not(.ds-mode):not(.scope-show) .song-lib-ds-switch { display: none; }
 
 /* 4) 本周主题 + 点歌建议箱：压成一行两格，并贴在「本周诗歌」卡片下面，看起来是同一块 */
-.sg-card:not(.sg-hint) { display: flex; align-items: stretch; margin: 8px 0 4px; border-radius: 14px; --sg-pt: 0px; }
+.sg-card:not(.sg-hint) { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); align-items: stretch; margin: 8px 0 4px; border-radius: 14px; --sg-pt: 0px; }
 .sg-card:not(.sg-hint) .sg-row { flex: 1 1 0; min-width: 0; padding: 9px 12px; gap: 8px; }
-.sg-card:not(.sg-hint) .sg-row + .sg-row { border-top: 0; border-left: 1px solid var(--border-soft); }
+.sg-card:not(.sg-hint) .sg-row + .sg-row { position: relative; border-top: 0; border-left: 0; }
+.sg-card:not(.sg-hint) .sg-row + .sg-row::before { content: ""; position: absolute; left: 0; top: 8px; bottom: 8px; width: 1px; transform: translateX(-50%); background: var(--border-soft); pointer-events: none; }
 .sg-card:not(.sg-hint) .sg-row > i:first-child { font-size: 20px; }
 .sg-card:not(.sg-hint) .sg-chev, .sg-card:not(.sg-hint) .sg-tags, .sg-card:not(.sg-hint) .sg-v small { display: none; }
 .sg-card:not(.sg-hint) .sg-row:first-child { padding-right: 12px; }
@@ -2138,11 +2139,11 @@ html.elder .sl-more-wrap { display: none !important; }
 .wg-tc { font-size: 11px; padding: 1px 5px; }
 
 /* 本周卡片 2×2：歌名加粗、最多两行不截断、每行等高；奇数首时空位放「查看上周」按钮（进最近使用）；整体一条竖线 */
-.song-lib-weekgrid { position: relative; gap: 0; padding: 0; grid-auto-rows: 1fr; }
+.song-lib-weekgrid { position: relative; gap: 0; padding: 0; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: 1fr; }
 .wg-item { padding: 12px 14px; gap: 9px; align-items: center; }
 .wg-t { font-weight: 700; color: var(--text-1, #1b2b26); line-height: 1.35; white-space: normal; overflow: hidden; text-overflow: clip; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow-wrap: anywhere; }
 .wg-item:active { background: var(--primary-light); }
 .wg-more { justify-content: flex-start; color: var(--primary); font-size: 14px; font-weight: 600; }
 .wg-more-ic { flex: none; width: 26px; height: 26px; border: 1.5px dashed var(--primary); border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 15px; }
 .wg-more-t { min-width: 0; }
-.song-lib-weekgrid:has(.wg-item:nth-child(2))::before { content: ""; position: absolute; left: 50%; top: 10px; bottom: 10px; width: 1px; background: var(--border-soft, rgba(0,0,0,0.1)); pointer-events: none; }
+.song-lib-weekgrid:has(.wg-item:nth-child(2))::before { content: ""; position: absolute; left: 50%; transform: translateX(-50%); top: 10px; bottom: 10px; width: 1px; background: var(--border-soft, rgba(0,0,0,0.1)); pointer-events: none; }

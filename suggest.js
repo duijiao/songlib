@@ -259,7 +259,7 @@
     if (st.reqOk) {
       const n = st.agg.reduce((x, a) => x + a.count, 0);
       rows += `<button type="button" class="sg-row" id="sgBoxRow" onclick="SG.openBox()"><i class="ti ti-mailbox"></i>
-        <div class="sg-main"><div class="sg-k">点歌建议箱</div><div class="sg-v">${n ? `本周已收到 ${n} 条` : '想唱哪首？告诉主领'}</div></div><i class="ti ti-chevron-right sg-chev"></i></button>`;
+        <div class="sg-main"><div class="sg-k">点歌建议箱</div><div class="sg-v">${n ? `已点 ${n} 首` : '想唱哪首？告诉主领'}</div></div><i class="ti ti-chevron-right sg-chev"></i></button>`;
     }
     host.innerHTML = rows ? `<section class="sg-card">${rows}<button type="button" class="sg-close" onclick="SG.hideCard()" aria-label="隐藏这张卡片" title="隐藏这张卡片"><i class="ti ti-x"></i></button></section>` : '';
   }
