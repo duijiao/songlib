@@ -28,7 +28,7 @@
 <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
 <link rel="preconnect" href="https://cdnjs.cloudflare.com" crossorigin>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@3.34.0/dist/tabler-icons.min.css">
-<link rel="stylesheet" href="styles.css?v=20261257">
+<link rel="stylesheet" href="styles.css?v=20261260">
 <link rel="stylesheet" href="elder.css?v=20261220">
 <script>try{var q=new URLSearchParams(location.search).get("elder"),v=(q==="1"||q==="0")?q:localStorage.getItem("songlibElder");if(v==="1"){var h=document.documentElement;h.classList.add("elder");var n=+localStorage.getItem("songlibElderScale")||0;h.style.setProperty("--es",[1,1.15,1.3][n]||1)}}catch(e){}</script>
 </head>
@@ -92,6 +92,11 @@
             <button type="button" role="menuitemradio" data-src="all" onclick="slScopePickSrc('all')"><i class="ti ti-world-search"></i><span>全部<small>诗歌本 + 赞美网</small></span><i class="ti ti-check sl-ck"></i></button>
             <button type="button" role="menuitemradio" data-src="hymn" onclick="slScopePickSrc('hymn')"><i class="ti ti-book-2"></i><span>诗歌本</span><i class="ti ti-check sl-ck"></i></button>
             <button type="button" role="menuitemradio" data-src="azm" onclick="slScopePickSrc('azm')"><i class="ti ti-world"></i><span>赞美网</span><i class="ti ti-check sl-ck"></i></button>
+          </div>
+          <div class="sl-scope-sec sl-scope-hymnsec">
+            <div class="sl-scope-h">搜索范围<em>仅诗歌本</em></div>
+            <button type="button" role="menuitemradio" data-hmode="name" onclick="slScopePickHymnMode('name')"><i class="ti ti-typography"></i><span>歌名<small>按歌名 / 编号找歌谱</small></span><i class="ti ti-check sl-ck"></i></button>
+            <button type="button" role="menuitemradio" data-hmode="lyric" onclick="slScopePickHymnMode('lyric')"><i class="ti ti-align-left"></i><span>歌词<small>至少输入 2 个字，命中歌词会高亮</small></span><i class="ti ti-check sl-ck"></i></button>
           </div>
           <div class="sl-scope-sec sl-scope-fldsec">
             <div class="sl-scope-h">搜索范围<em>仅诗歌库</em></div>
@@ -813,7 +818,7 @@
 <script defer src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
 <script defer src="https://cdn.jsdelivr.net/npm/qrcode@1.4.4/build/qrcode.min.js"></script>
 <script defer src="https://cdnjs.cloudflare.com/ajax/libs/crypto-js/4.2.0/crypto-js.min.js" onerror="var f=document.createElement('script');f.src='https://cdn.jsdelivr.net/npm/crypto-js@4.2.0/crypto-js.min.js';document.head.appendChild(f)"></script>
-<script defer src="app.js?v=20261248"></script>
+<script defer src="app.js?v=20261252"></script>
 <script defer src="hymnmusic.js?v=20261234"></script>
 <script defer src="offline.js?v=20261129"></script>
 <script defer src="export-pdf.js?v=20261129"></script>

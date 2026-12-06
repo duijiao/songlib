@@ -2147,3 +2147,13 @@ html.elder .sl-more-wrap { display: none !important; }
 .wg-more-ic { flex: none; width: 26px; height: 26px; border: 1.5px dashed var(--primary); border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 15px; }
 .wg-more-t { min-width: 0; }
 .song-lib-weekgrid:has(.wg-item:nth-child(2))::before { content: ""; position: absolute; left: 50%; transform: translateX(-50%); top: 10px; bottom: 10px; width: 1px; background: var(--border-soft, rgba(0,0,0,0.1)); pointer-events: none; }
+
+/* 专属搜索 · 诗歌本歌词命中：卡片上的命中歌词行（关键词标亮），最多两行 */
+.song-lib-lyhit.ds-lyhit[hidden] { display: none; }
+.song-lib-lyhit.ds-lyhit .song-lib-lyhit-t { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.song-lib-lyhit.ds-lyhit .ds-lyhit-more { color: var(--text-3); font-size: 11px; }
+/* 看图模式歌词面板里的高亮：当前命中多时更醒目 */
+#lightboxLyricsBody mark.song-lib-hl { background: #ffe58f; color: #7a4b00; }
+
+.sl-scope-hymnsec { display: none; }
+.song-lib-page.ds-mode.hymn-src .sl-scope-hymnsec { display: block; }

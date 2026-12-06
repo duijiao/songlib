@@ -983,7 +983,17 @@ function lbvRenderExtLyrics(s){
   const body=lbvEl('lightboxLyricsBody');
   const show=(txt,empty)=>{ body.classList.toggle('empty',!!empty); body.textContent=txt; };
   body.scrollTop=0;
-  if(s._lyrics!=null){ const t=String(s._lyrics).trim(); show(t||'接口里没有这首歌的歌词', !t); return; }
+  if(s._lyrics!=null){
+    const t=String(s._lyrics).trim();
+    if(t && s.hlKeyword){   // 歌词搜索：关键词标亮，并滚到第一处命中
+      body.classList.remove('empty');
+      body.innerHTML=slHlLyricsHtml(t, s.hlKeyword);
+      const mk=body.querySelector('mark');
+      if(mk) setTimeout(()=>{ try{ mk.scrollIntoView({block:'center'}); }catch(_){} }, 0);
+      return;
+    }
+    show(t||'接口里没有这首歌的歌词', !t); return;
+  }
   show('正在获取歌词…', true);
   Promise.resolve().then(()=>s.lyricsLoader()).then(t=>{
     s._lyrics=String(t||'');
@@ -2914,6 +2924,7 @@ function songLibSearchCtaHtml(){
 
 const SONGLIB_DS_DEFAULTS = {
   apiBase: 'https://12180.net:8819/api',               // 诗歌本接口
+  searchApiBase: 'https://1.hfx1dapi.xyz:8811/api',    // 诗歌本「歌词搜索」接口（POST /image/search）；不通时自动退回 apiBase
   imageApiBase: 'https://23.400400.icu:9003/api',      // 诗歌本歌谱图片接口
   azmBase: 'https://azmapi.djshgzs233.workers.dev/',   // 赞美网接口
 };
@@ -3175,6 +3186,9 @@ function songLibDsNormalizeRows(payload){
   if (Array.isArray(payload)) return payload;
   if (payload && Array.isArray(payload.result)) return payload.result;
   if (payload && payload.data && Array.isArray(payload.data)) return payload.data;
+  for (const o of [payload && payload.result, payload && payload.data]) {   // 有的接口把列表包在 result / data 的 list、items 里
+    if (o && typeof o === 'object') { const a = songLibDsPickArr(o, ['list', 'items', 'records', 'rows', 'songs']); if (a) return a; }
+  }
   return [];
 }
 
@@ -3214,6 +3228,190 @@ async function songLibDsFetchHymn(keyword){
   if (songLibDsHymnCache.size >= 30) songLibDsHymnCache.delete(songLibDsHymnCache.keys().next().value);
   songLibDsHymnCache.set(ckey, { t: Date.now(), rows: rows.map(x => Object.assign({}, x)) });
   return rows;
+}
+
+// ── 诗歌本 · 歌词搜索：POST {searchApiBase}/image/search，请求体是 ["歌词关键词"] ──
+// 请求头与抓包一致：签名头 + bookid / musictype / searchtype；返回的歌谱行结构和 searchByName 一样（id = 图片 ID）。
+// 命中的歌词不在这个接口里：卡片上用歌词接口（hymnGetLyrics → /download/text、/Lyrics）按图片 ID 取，再把关键词标亮。
+let songLibDsLyricErr = '';
+let songLibDsLyricBaseOk = '';   // 上一次成功的歌词搜索地址，下次优先用
+const songLibDsLyricCache = new Map();   // 关键词|歌本ID → { t, rows }
+
+function songLibDsLyricBases(){
+  const c = songLibDsCfg();
+  const list = [songLibDsLyricBaseOk, c.searchApiBase, c.apiBase].map(x => String(x || '').trim().replace(/\/+$/, '')).filter(Boolean);
+  return list.filter((x, i) => list.indexOf(x) === i);
+}
+
+function songLibDsLyricWorthy(keyword){
+  const n = slNormKw(keyword);
+  return n.length >= 2 && !/^\d+$/.test(n);   // 太短 / 纯数字（歌本编号）不查歌词，免得全库命中
+}
+
+async function songLibDsFetchHymnLyric(keyword, bookId){
+  const ckey = keyword + '|' + (bookId || 0), hit = songLibDsLyricCache.get(ckey);
+  if (hit && Date.now() - hit.t < 300000) return hit.rows.map(x => Object.assign({}, x));
+  if (!songLibDeviceSignId) await songLibDsRegisterDevice();
+  let lastErr = null, data = null;
+  for (const base of songLibDsLyricBases()) {
+    try {
+      const headers = Object.assign({}, songLibDsMakeHeaders(), {
+        'Content-Type': 'application/json; charset=utf-8',
+        bookid: String(bookId || 0), musictype: '0', searchtype: '0',
+      });
+      const res = await fetch(base + '/image/search', { method: 'POST', headers, body: JSON.stringify([keyword]) });
+      const text = await res.text();
+      let d; try { d = JSON.parse(text); } catch (e) { d = { raw: text }; }
+      if (!res.ok) throw new Error(`HTTP ${res.status}：${(d && (d.msg || d.message)) || text.slice(0, 80)}`);
+      if (d && d.msg && !Array.isArray(d) && !songLibDsNormalizeRows(d).length) throw new Error(d.msg);
+      data = d; songLibDsLyricBaseOk = base; lastErr = null; break;
+    } catch (e) { lastErr = e; }   // 跨域 / 网络不通 / 接口拒绝：换下一个地址再试
+  }
+  if (!data) throw (lastErr || new Error('歌词搜索接口不可用'));
+  let rows = songLibDsNormalizeRows(data).filter(x => x && typeof x === 'object').map(x => Object.assign({ _src: 'hymn' }, x));
+  songLibDsLearnBooks(rows);
+  if (bookId > 0) {   // 接口没按歌本过滤时，这里再按歌本过滤一次
+    const want = songLibDsNormBook((songLibDsBooks().find(b => b.id === bookId) || {}).name);
+    rows = rows.filter(x => (x.bookId != null && x.bookId !== '') ? Number(x.bookId) === bookId
+      : (!want || songLibDsNormBook(x.bookName || x.songbookName || x.mSongbook || x.songbook) === want));
+  }
+  if (songLibDsLyricCache.size >= 30) songLibDsLyricCache.delete(songLibDsLyricCache.keys().next().value);
+  songLibDsLyricCache.set(ckey, { t: Date.now(), rows: rows.map(x => Object.assign({}, x)) });
+  return rows;
+}
+
+// 诗歌本来源下可以分开搜：「按歌名」走 searchByName，「按歌词」走 /image/search，两种结果互不混合
+let songLibDsHymnMode = 'name';
+try { if (localStorage.getItem('songLibDsHymnMode') === 'lyric') songLibDsHymnMode = 'lyric'; } catch (e) { slDiag(e, 'songLibDsHymnMode'); }
+function songLibDsIsLyricMode(){ return songLibDsSource === 'hymn' && songLibDsHymnMode === 'lyric'; }
+function setSongLibDsHymnMode(m){
+  songLibDsHymnMode = m === 'lyric' ? 'lyric' : 'name';
+  try { localStorage.setItem('songLibDsHymnMode', songLibDsHymnMode); } catch (e) { slDiag(e, 'setSongLibDsHymnMode'); }
+  renderSongLibDsChips();
+  slScopeSync();
+  if (document.getElementById('songLibSearchInput').value.trim()) songLibDsSearch();
+}
+
+async function songLibDsFetchHymnAll(keyword){
+  songLibDsLyricErr = '';
+  if (!songLibDsIsLyricMode()) {   // 歌名搜索（「全部」来源下也只按歌名）
+    const rows = await songLibDsFetchHymn(keyword);
+    rows.forEach(r => { r._hlKw = keyword; });
+    return rows;
+  }
+  if (!songLibDsLyricWorthy(keyword)) throw new Error('按歌词搜索请至少输入 2 个字（不能是纯数字）');
+  const rows = await songLibDsFetchHymnLyric(keyword, songLibDsBookId || 0);
+  rows.forEach(r => { r._lyricHit = true; r._hlKw = keyword; });
+  return rows;
+}
+
+// ── 歌词高亮：忽略标点 / 空白 / 大小写，关键词跨标点、跨行也能标出来 ──
+const SL_LRC_TAG = /\[\d{1,3}:\d{1,2}(?:[.:]\d{1,3})?\]|\[[a-z]{2,}:[^\]]*\]/gi;
+function slLyricClean(text){ return String(text == null ? '' : text).replace(/\r\n?/g, '\n').replace(SL_LRC_TAG, ''); }
+function slHlRanges(raw, keyword){
+  const toks = songLibSearchTokens(keyword).map(t => t.n).filter(Boolean);
+  if (!toks.length) return [];
+  let n = ''; const map = [];
+  for (let i = 0; i < raw.length; i++) {
+    const ch = raw[i];
+    if (SL_PUNCT.test(ch)) continue;
+    const lc = ch.normalize('NFKC').toLowerCase();
+    for (const c of lc) { if (SL_PUNCT.test(c)) continue; n += c; map.push(i); }
+  }
+  const out = [];
+  for (const t of toks) {
+    let p = n.indexOf(t);
+    while (p >= 0) { out.push([map[p], map[p + t.length - 1] + 1]); p = n.indexOf(t, p + t.length); }
+  }
+  out.sort((x, y) => x[0] - y[0] || y[1] - x[1]);
+  const merged = [];
+  for (const r of out) { const l = merged[merged.length - 1]; if (l && r[0] <= l[1]) l[1] = Math.max(l[1], r[1]); else merged.push(r.slice()); }
+  return merged;
+}
+function slHlSlice(raw, ranges, from, to){
+  let html = '', pos = from;
+  for (const [a, b] of ranges) {
+    const s = Math.max(a, from), e = Math.min(b, to);
+    if (e <= s) continue;
+    html += escapeHtml(raw.slice(pos, s)) + `<mark class="song-lib-hl">${escapeHtml(raw.slice(s, e))}</mark>`;
+    pos = e;
+  }
+  return html + escapeHtml(raw.slice(pos, to));
+}
+// 整首歌词（看图模式的歌词面板）：命中的地方全部标亮，其余原样
+function slHlLyricsHtml(text, keyword){
+  const raw = slLyricClean(text).trim();
+  return slHlSlice(raw, slHlRanges(raw, keyword), 0, raw.length);
+}
+// 卡片上的命中歌词：只取命中的那几行（最多 maxLines 行），整行显示并标亮；一行放不下就围着命中处截取
+function slHlLyricLines(text, keyword, maxLines){
+  maxLines = maxLines || 2;
+  const raw = slLyricClean(text);
+  const ranges = slHlRanges(raw, keyword);
+  if (!ranges.length) return { html: '', hits: 0 };
+  const lines = []; let off = 0;
+  for (const ln of raw.split('\n')) { lines.push([off, off + ln.length]); off += ln.length + 1; }
+  const shown = [];
+  let hits = 0;
+  for (const [ls, le] of lines) {
+    if (le <= ls || !raw.slice(ls, le).trim()) continue;
+    const inl = ranges.filter(r => r[1] > ls && r[0] < le);
+    if (!inl.length) continue;
+    hits++;
+    if (shown.length < maxLines) {
+      let from = ls, to = le;
+      const CAP = 34;
+      if (le - ls > CAP) { from = Math.max(ls, inl[0][0] - 10); to = Math.min(le, Math.max(inl[0][1], from) + CAP - 10); }
+      shown.push((from > ls ? '…' : '') + slHlSlice(raw, ranges, from, to) + (to < le ? '…' : ''));
+    }
+  }
+  return { html: shown.join('<br>'), hits };
+}
+
+// 卡片上的歌词命中行：进入视野才去取歌词（hymnGetLyrics 自带缓存），取到后标亮关键词
+function songLibDsLyHitHtml(r, i){
+  if (r._src !== 'hymn' || !r._hlKw || !r._lyricHit || !(Number(r.id) > 0)) return '';
+  return `<div class="song-lib-lyhit ds-lyhit${r._lyricHit ? ' hit' : ''}" data-i="${i}" hidden><span class="song-lib-lyhit-k">歌词</span><span class="song-lib-lyhit-t"></span></div>`;
+}
+let songLibDsLyObserver = null;
+async function songLibDsFillLyHit(el, gen){
+  const r = songLibDsRows[Number(el.dataset.i)];
+  if (!r || !r._hlKw || typeof hymnGetLyrics !== 'function') return;
+  const put = h => {
+    if (gen !== songLibDsGen || !h.html) return false;
+    el.querySelector('.song-lib-lyhit-t').innerHTML = h.html + (h.hits > 2 ? `<span class="ds-lyhit-more"> 等 ${h.hits} 处</span>` : '');
+    el.hidden = false;
+    return true;
+  };
+  let text = r._lyricsText;
+  if (text == null) {   // 接口自己带了命中歌词（字段名不固定，几个常见的都认）
+    const inline = [r.lyric, r.lyrics, r.content, r.snippet, r.matched].find(x => typeof x === 'string' && x.trim());
+    if (inline && slHlRanges(slLyricClean(inline), r._hlKw).length) text = inline;
+  }
+  if (text == null) {
+    try { text = await songLibDsEnqueue(() => hymnGetLyrics(Number(r.id))); }
+    catch (e) { return; }   // 取不到歌词就不显示命中行，不打扰
+    r._lyricsText = String(text || '');
+  }
+  put(slHlLyricLines(text, r._hlKw, 2));
+}
+function songLibDsObserveLyHits(host, from, gen){
+  if (!songLibDsLyObserver || from === 0) {
+    if (songLibDsLyObserver) songLibDsLyObserver.disconnect();
+    songLibDsLyObserver = new IntersectionObserver(entries => {
+      entries.forEach(en => {
+        if (!en.isIntersecting) return;
+        songLibDsLyObserver.unobserve(en.target);
+        const el = en.target.querySelector('.ds-lyhit');
+        if (el) songLibDsFillLyHit(el, gen);
+      });
+    }, { rootMargin: '300px 0px' });
+  }
+  // 命中行一开始是 hidden（没有盒子，观察不到），所以观察它所在的整张卡片
+  host.querySelectorAll('.ds-lyhit').forEach(el => {
+    const card = el.closest('.song-lib-ds-card') || el.parentElement;
+    if (Number(el.dataset.i) >= from && card && !card._lyObs) { card._lyObs = true; songLibDsLyObserver.observe(card); }
+  });
 }
 
 function songLibDsExtractImgUrls(o){
@@ -3360,11 +3558,13 @@ function slScopeCurSrc(){ return songLibSearchMode === 'ds' ? songLibDsSource : 
 function slScopeSync(){
   const src = slScopeCurSrc(), lib = src === 'lib';
   const lbl = document.getElementById('slScopeLbl');
-  if (lbl) lbl.textContent = SL_SRC_LABEL[src] + (lib && songLibScope !== 'all' ? '·' + SL_FLD_LABEL[songLibScope] : '');
+  if (lbl) lbl.textContent = SL_SRC_LABEL[src] + (lib && songLibScope !== 'all' ? '·' + SL_FLD_LABEL[songLibScope] : '') + (songLibSearchMode === 'ds' && songLibDsIsLyricMode() ? '·歌词' : '');
   document.querySelectorAll('#slScopeMenu [data-src]').forEach(b => { const on = b.dataset.src === src; b.classList.toggle('on', on); b.setAttribute('aria-checked', String(on)); });
+  document.querySelectorAll('#slScopeMenu [data-hmode]').forEach(b => { const on = b.dataset.hmode === songLibDsHymnMode; b.classList.toggle('on', on); b.setAttribute('aria-checked', String(on)); });
+  document.getElementById('songLibraryOverlay')?.classList.toggle('hymn-src', songLibSearchMode === 'ds' && songLibDsSource === 'hymn');
   document.querySelectorAll('#slScopeMenu [data-fld]').forEach(b => { const on = b.dataset.fld === songLibScope; b.classList.toggle('on', on); b.setAttribute('aria-checked', String(on)); });
   const input = document.getElementById('songLibSearchInput');
-  if (input) input.placeholder = lib ? SL_FLD_PH[songLibScope] : '搜歌名，到诗歌本 / 赞美网找歌谱…';
+  if (input) input.placeholder = lib ? SL_FLD_PH[songLibScope] : (songLibDsIsLyricMode() ? '输入歌词里的一句话，到诗歌本找歌谱' : '搜歌名，到诗歌本 / 赞美网找歌谱…');
 }
 function slScopeOpen(){
   const w = document.getElementById('songLibSearchWrap'); if (!w) return;
@@ -3393,6 +3593,7 @@ function slScopePickSrc(src){
   slScopeSync();
   slScopeClose();
 }
+function slScopePickHymnMode(m){ setSongLibDsHymnMode(m); }   // 菜单不收起，和「搜索范围」一样可以接着改别的
 function slScopePickFld(f){
   if (!SL_FLD_LABEL[f]) return;
   songLibScope = f;
@@ -3413,6 +3614,7 @@ function setSongLibDsSource(src){
   songLibDsSource = src;
   try { localStorage.setItem('songLibDsSource', src); } catch (e) { slDiag(e, 'setSongLibDsSource'); }
   renderSongLibDsChips();
+  slScopeSync();
   if (document.getElementById('songLibSearchInput').value.trim()) songLibDsSearch();
 }
 
@@ -3488,7 +3690,7 @@ async function songLibDsSearch(){
   document.getElementById('songLibDsMore').hidden = true;
   songLibDsStatus('搜索中，请稍候…');
   const tasks = [];
-  if (songLibDsSource === 'all' || songLibDsSource === 'hymn') tasks.push(['诗歌本', () => songLibDsFetchHymn(keyword)]);
+  if (songLibDsSource === 'all' || songLibDsSource === 'hymn') tasks.push(['诗歌本', () => songLibDsFetchHymnAll(keyword)]);
   if (songLibDsSource === 'all' || songLibDsSource === 'azm') tasks.push(['赞美网', () => songLibDsFetchAzm(keyword, 1).then(r => { songLibDsAzm.done = r.done; return r.rows; })]);
   const summary = [], errors = [];
   let first = true;
@@ -3496,7 +3698,7 @@ async function songLibDsSearch(){
     try {
       const rows = await fn();
       if (gen !== songLibDsGen) return;
-      summary.push(`${label} ${rows.length}`);
+      summary.push(`${label} ${rows.length}` );
       if (rows.length) {
         if (songLibDsSource === 'all') { rows[0]._groupLabel = label; rows[0]._groupCount = rows.length; }
         if (first) { list.innerHTML = ''; first = false; }
@@ -3507,6 +3709,7 @@ async function songLibDsSearch(){
     } catch (e) { if (gen !== songLibDsGen) return; summary.push(`${label} ✕`); errors.push(`${label}：${e?.message || e}`); }
   }));
   if (gen !== songLibDsGen) return;
+  if (songLibDsLyricErr) errors.push(songLibDsLyricErr);
   songLibDsAzm.loading = false;
   if (!songLibDsRows.length) list.innerHTML = '<div class="song-lib-empty"><i class="ti ti-mood-empty"></i>没有找到结果，可尝试更短的歌名关键词</div>';
   document.getElementById('songLibDsMore').hidden = songLibDsAzm.done || !songLibDsRows.length || songLibDsSource === 'hymn';
@@ -3552,15 +3755,16 @@ function songLibDsCardList(r, i){
   const metaParts = [];
   if (no) metaParts.push('编号 ' + escapeHtml(no));
   if (r.category) metaParts.push(escapeHtml(r.category));
-  if (r.matched) metaParts.push('匹配 ' + escapeHtml(r.matched));
+  if (r.matched) metaParts.push('匹配 ' + (r._hlKw ? highlightKeyword(String(r.matched), r._hlKw) : escapeHtml(r.matched)));
   const detail = r._src === 'azm' && r.detailUrl
     ? `<a class="song-lib-card-play-btn" href="${escapeHtml(r.detailUrl)}" target="_blank" rel="noopener" onclick="event.stopPropagation()" title="原页"><i class="ti ti-external-link"></i></a>` : '';
   return head + `<div class="song-lib-card song-lib-ds-card" data-i="${i}" onclick="songLibDsOpen(${i})">
     <div class="song-lib-card-thumb song-lib-ds-thumb" data-i="${i}"><i class="ti ti-photo"></i></div>
     <div class="song-lib-card-info">
-      <div class="song-lib-card-title-row"><div class="song-lib-card-title">${escapeHtml(name)}</div>${badge}</div>
+      <div class="song-lib-card-title-row"><div class="song-lib-card-title">${r._hlKw ? highlightKeyword(name, r._hlKw) : escapeHtml(name)}</div>${badge}</div>
       ${srcParts.length ? `<div class="song-lib-card-source">${srcParts.join('<span class="ulib-dot"> · </span>')}</div>` : ''}
       <div class="song-lib-card-meta">${metaParts.length ? metaParts.join('<span class="ulib-dot"> · </span>') : (r._noScore ? '该歌曲暂无歌谱' : '点击查看歌谱')}</div>
+      ${songLibDsLyHitHtml(r, i)}
     </div>
     <div class="song-lib-card-actions">${detail}${typeof hymnCardBtnsHtml === 'function' ? hymnCardBtnsHtml(r, i) : ''}${songLibDsAddBtnHtml(r, i)}<button class="song-lib-card-play-btn" onclick="event.stopPropagation();songLibDsOpen(${i})" title="查看歌谱"><i class="ti ti-zoom-in"></i></button></div>
   </div>`;
@@ -3580,8 +3784,9 @@ function songLibDsCardWf(r, i){
   return `<div class="song-lib-wcard song-lib-ds-card" data-i="${i}" onclick="songLibDsOpen(${i})">
     <div class="song-lib-wthumb song-lib-ds-thumb${r._noScore ? ' noimg' : ''}" data-i="${i}"><i class="ti ti-photo"></i><span class="song-lib-wthumb-badge ${r._src}">${r._src === 'azm' ? '赞美网' : '诗歌本'}</span></div>
     <div class="song-lib-winfo">
-      <div class="song-lib-wtitle">${escapeHtml(name)}</div>
+      <div class="song-lib-wtitle">${r._hlKw ? highlightKeyword(name, r._hlKw) : escapeHtml(name)}</div>
       ${pills.length ? `<div class="song-lib-wmeta">${pills.join('')}</div>` : ''}
+      ${songLibDsLyHitHtml(r, i)}
       <div class="song-lib-wfoot">
         <span class="song-lib-wfoot-txt">${r._noScore ? '该歌曲暂无歌谱' : ''}</span>
         <div class="song-lib-wfoot-btns">${detail}${typeof hymnCardBtnsHtml === 'function' ? hymnCardBtnsHtml(r, i) : ''}${songLibDsAddBtnHtml(r, i)}<button class="song-lib-card-play-btn" onclick="event.stopPropagation();songLibDsOpen(${i})" title="查看歌谱"><i class="ti ti-zoom-in"></i></button></div>
@@ -3609,6 +3814,7 @@ function songLibDsRender(from, hostId){
     }, { rootMargin: '300px 0px' });
   }
   host.querySelectorAll('.song-lib-ds-thumb').forEach(t => { if (Number(t.dataset.i) >= from) songLibDsObserver.observe(t); });
+  songLibDsObserveLyHits(host, from, songLibDsGen);
 }
 
 function songLibDsRowImage(r, page = 0, force = false){
@@ -4000,6 +4206,7 @@ function songLibDsOpen(i){
       title: no ? `${name}（${no}）` : name,
       src: '', noLib: true,
       lyricsLoader: (row._src !== 'azm' && Number(row.id) > 0 && typeof hymnGetLyrics === 'function') ? () => hymnGetLyrics(Number(row.id)) : undefined,
+      hlKeyword: row._hlKw || '',   // 歌词搜索进来的：看图模式的歌词面板里把关键词标亮
       loader: async (force) => {
         if (row._src === 'azm') {
           if (force) row._imgP = null;
