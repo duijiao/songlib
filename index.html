@@ -28,7 +28,7 @@
 <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
 <link rel="preconnect" href="https://cdnjs.cloudflare.com" crossorigin>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@3.34.0/dist/tabler-icons.min.css">
-<link rel="stylesheet" href="styles.css?v=20261260">
+<link rel="stylesheet" href="styles.css?v=20261304">
 <link rel="stylesheet" href="elder.css?v=20261220">
 <script>try{var q=new URLSearchParams(location.search).get("elder"),v=(q==="1"||q==="0")?q:localStorage.getItem("songlibElder");if(v==="1"){var h=document.documentElement;h.classList.add("elder");var n=+localStorage.getItem("songlibElderScale")||0;h.style.setProperty("--es",[1,1.15,1.3][n]||1)}}catch(e){}</script>
 </head>
@@ -52,6 +52,7 @@
         <button type="button" class="song-lib-page-search-btn sl-more-btn" id="slMoreBtn" onclick="slMoreToggle(event)" title="更多" aria-label="更多" aria-haspopup="menu" aria-expanded="false"><i class="ti ti-dots"></i><span class="sl-more-dot" id="slMoreDot" hidden></span></button>
         <div class="sl-more-menu" id="slMoreMenu" role="menu">
           <div id="slMoreTodo" hidden></div>
+          <button type="button" class="song-lib-page-search-btn sl-mi" id="blOpenBtn" onclick="BL.open()" title="主日周报" aria-label="主日周报"><i class="ti ti-news"></i><span class="sl-mi-l">主日周报<small>预览并导出小册子 PDF</small></span></button>
           <button class="song-lib-page-search-btn sl-mi" id="olOpenBtn" onclick="OL.open()" title="离线与备份" aria-label="离线与备份"><i class="ti ti-cloud-download"></i><span class="sl-mi-l">离线与备份</span></button>
           <button class="song-lib-page-search-btn sl-mi" id="obHelpBtn" onclick="startOnboarding(true)" title="诗歌库小助手（使用引导）" aria-label="使用引导"><i class="ti ti-help-circle"></i><span class="sl-mi-l">使用引导</span></button>
           <button type="button" class="sl-mi" id="slMoreElder" onclick="slMoreProxy('elderToggleBtn')" hidden><i class="ti ti-text-size"></i><span class="sl-mi-l">长辈模式<small>大字、界面更简洁</small></span></button>
@@ -59,7 +60,8 @@
           <button class="song-lib-page-search-btn sl-mi" onclick="openSongLibAdd()" title="上传诗歌" aria-label="上传诗歌"><i class="ti ti-upload"></i><span class="sl-mi-l">上传诗歌</span></button>
           <button class="song-lib-page-search-btn sl-mi" id="suReviewBtn" style="display:none" onclick="SU.open()" title="上传审核" aria-label="上传审核"><i class="ti ti-inbox"></i><span class="sl-mi-l">上传审核</span></button>
           <div class="sl-more-sep"></div>
-          <button class="song-lib-page-search-btn sl-mi" id="songLibAdminBtn" onclick="onAdminBtnClick()" title="管理员登录" aria-label="管理员登录"><i class="ti ti-user-shield"></i><span class="sl-mi-l">管理员登录</span></button>
+          <button class="song-lib-page-search-btn sl-mi" id="songLibAdminBtn" onclick="onAdminBtnClick()" title="管理员登录" aria-label="管理员登录"><i class="ti ti-user-shield"></i><span class="sl-mi-l">登录 / 注册主领账号</span></button>
+          <button class="song-lib-page-search-btn sl-mi" id="songLibLeaderMgrBtn" style="display:none" onclick="LD.openManage()" title="主领账号" aria-label="主领账号"><i class="ti ti-user-check"></i><span class="sl-mi-l">主领账号<small>确认新注册的主领</small></span></button>
           <button class="song-lib-page-search-btn sl-mi" id="songLibStorageBtn" style="display:none" onclick="openSongLibStorageSettings()" title="音乐存储设置" aria-label="音乐存储设置"><i class="ti ti-settings"></i><span class="sl-mi-l">音乐存储设置</span></button>
         </div>
       </div>
@@ -772,24 +774,39 @@
   </div>
 </div>
 
-<!-- 管理员登录（和排班表同一个 Supabase 账号） -->
+<!-- 登录 / 注册：管理员（和排班表同一个 Supabase 账号）和主领都从这里进 -->
 <div class="modal-overlay admin-login-overlay" id="adminLoginOverlay" onclick="closeAdminLogin(event)">
   <div class="admin-login" role="dialog" aria-modal="true" aria-labelledby="adminLoginTitle" onclick="event.stopPropagation()">
     <button type="button" class="admin-login-close" onclick="closeAdminLogin()" aria-label="关闭"><i class="ti ti-x"></i></button>
     <div class="admin-login-handle"></div>
     <div class="admin-login-icon"><i class="ti ti-user-shield"></i></div>
-    <div class="admin-login-title" id="adminLoginTitle">管理员登录</div>
-    <div class="admin-login-sub">登录后可编辑诗歌、管理分类 / 诗歌本、设置动态歌词</div>
-    <form class="admin-login-form" onsubmit="event.preventDefault();doAdminLogin()" novalidate>
+    <div class="admin-login-title" id="adminLoginTitle">登录</div>
+    <div class="admin-login-sub" id="adminLoginSub">管理员和主领都从这里登录；管理员可编辑诗歌，主领可选本周诗歌</div>
+    <div class="ld-tabs" id="ldTabs" role="tablist">
+      <button type="button" class="on" data-m="login" role="tab">登录</button>
+      <button type="button" data-m="register" role="tab">注册主领账号</button>
+    </div>
+    <form class="admin-login-form" onsubmit="event.preventDefault();LD.submit()" novalidate>
       <label class="admin-login-field">
         <i class="ti ti-mail"></i>
-        <input id="adminLoginEmail" type="email" placeholder="管理员邮箱" autocomplete="username" inputmode="email" autocapitalize="off" spellcheck="false">
+        <input id="adminLoginEmail" type="email" placeholder="邮箱" autocomplete="username" inputmode="email" autocapitalize="off" spellcheck="false">
       </label>
       <label class="admin-login-field">
         <i class="ti ti-lock"></i>
         <input id="adminLoginPass" type="password" placeholder="密码" autocomplete="current-password">
         <button type="button" class="admin-login-eye" onclick="adminLoginTogglePass(this)" aria-label="显示密码" tabindex="-1"><i class="ti ti-eye"></i></button>
       </label>
+      <div id="ldRegBox" hidden>
+        <label class="admin-login-field">
+          <i class="ti ti-microphone-2"></i>
+          <select id="ldRegName" aria-label="我是谁"><option value="">请选择：我是谁</option></select>
+        </label>
+        <label class="admin-login-field" id="ldRegOtherWrap" hidden style="margin-top:12px">
+          <i class="ti ti-pencil"></i>
+          <input id="ldRegOther" type="text" maxlength="20" placeholder="输入你的名字（和排班表一致）" autocomplete="off">
+        </label>
+        <div class="ld-reg-note"><i class="ti ti-info-circle"></i>名字请选排班表里你的名字。注册后要等管理员确认，确认前只能浏览，不能选歌。</div>
+      </div>
       <div class="admin-login-error" id="adminLoginError" role="alert">登录失败：账号或密码不对</div>
       <button type="submit" class="admin-login-submit" id="adminLoginSubmit">登录</button>
     </form>
@@ -818,14 +835,16 @@
 <script defer src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
 <script defer src="https://cdn.jsdelivr.net/npm/qrcode@1.4.4/build/qrcode.min.js"></script>
 <script defer src="https://cdnjs.cloudflare.com/ajax/libs/crypto-js/4.2.0/crypto-js.min.js" onerror="var f=document.createElement('script');f.src='https://cdn.jsdelivr.net/npm/crypto-js@4.2.0/crypto-js.min.js';document.head.appendChild(f)"></script>
-<script defer src="app.js?v=20261252"></script>
+<script defer src="app.js?v=20261304"></script>
 <script defer src="hymnmusic.js?v=20261234"></script>
 <script defer src="offline.js?v=20261129"></script>
 <script defer src="export-pdf.js?v=20261129"></script>
-<script defer src="suggest.js?v=20261229"></script>
+<script defer src="suggest.js?v=20261303"></script>
 <script defer src="review.js?v=20261229"></script>
 <script defer src="fix.js?v=20261226"></script>
 <script defer src="elder.js?v=20261211"></script>
-<script defer src="homeui.js?v=20261230"></script>
+<script defer src="leader.js?v=20261303"></script>
+<script defer src="homeui.js?v=20261301"></script>
+<script defer src="bulletin-loader.js?v=20261212"></script>
 </body>
 </html>

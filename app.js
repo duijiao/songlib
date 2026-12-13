@@ -865,6 +865,9 @@ function normalizeExternalUrlInput(url) {
 function escapeHtml(str){ return String(str).replace(/[&<>'"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;',"'":'&#39;','"':'&quot;'}[c])); }
 
 let selectedSunday=null, pickerYear=new Date().getFullYear(), headerCollapsed=false, scheduleCollapsed=false, isAdmin=false, viewMode='card';
+// 主领账号：isLoggedIn=有登录；isLeader=已通过管理员确认的主领；leaderInfo={name,status,requested}
+let isLoggedIn=false, isLeader=false, leaderInfo=null;
+function slCanPick(){ return !!(isAdmin || isLeader); }   // 能选本周诗歌：管理员，或已确认的主领
 
 let lightboxSongs=[], lightboxIndex=0;
 // ── 大图查看器（看图模式）：缩放 / 拖动 / 双击放大 / 双指缩放 / 滑动切歌 / 滚轮 / 键盘 ──
@@ -2397,17 +2400,19 @@ function songLibCurWeekKey(){
 }
 let songLibWeekDataState = 'ok';   // 独立页面里云端数据还没回来时是 'pending'，读取失败是 'fail'（此时不显示本周卡片，免得误报「暂未选歌」）
 // 这周的主领：取自排班表里的「主领」，请假的人会标出来
-function songLibWeekLead(key){
-  const sh = ((typeof scheduleData !== 'undefined' && scheduleData && scheduleData[key]) || []).find(s => s && s.role === '主领');
+function songLibWeekLead(key, role){
+  role = role || '主领';
+  const sh = ((typeof scheduleData !== 'undefined' && scheduleData && scheduleData[key]) || []).find(s => s && (role === '主理' ? (s.role === '主理' || s.role === '主理人') : s.role === role));
   if (!sh) return null;
   const persons = Array.isArray(sh.persons) && sh.persons.length ? sh.persons : String(sh.name || '').split('/').map(x => x.trim()).filter(Boolean);
   if (!persons.length) return null;
   const leave = new Set(Array.isArray(sh.leavePersons) ? sh.leavePersons : []);
   return persons.map(p => ({ name: p, leave: leave.has(p) }));
 }
-function songLibLeadHtml(lead){
+function songLibLeadHtml(lead, role){
   if (!lead) return '';
-  return `<div class="song-lib-weeklead"><i class="ti ti-microphone"></i><span class="song-lib-weeklead-lbl">主领</span>${
+  role = role || '主领';
+  return `<div class="song-lib-weeklead${role === '主理' ? ' host' : ''}"><i class="ti ${role === '主理' ? 'ti-user-star' : 'ti-microphone'}"></i><span class="song-lib-weeklead-lbl">${role}</span>${
     lead.map(p => `<span class="song-lib-leadchip${p.leave ? ' leave' : ''}"${p.leave ? ' title="已请假"' : ''}>${escapeHtml(p.name)}${p.leave ? '<i class="ti ti-calendar-off"></i>' : ''}</span>`).join('')
   }</div>`;
 }
@@ -2432,6 +2437,7 @@ function slWkMenuGo(act){
   else if (act === 'recent') setSongLibTab('recent');
   else if (act === 'layout') setSongLibWeekLayout(songLibWeekLayout === 'grid' ? 'thumb' : 'grid');
   else if (act === 'edit') songLibPickWeekSongs();
+  else if (act === 'next') songLibPickWeekSongs(songLibNextWeekKey());
 }
 document.addEventListener('pointerdown', e => {
   const m = document.getElementById('slWkMenu');
@@ -2464,7 +2470,7 @@ function songLibRenderWeekCard(){
   const key = songLibCurWeekKey();
   const arr = songData[key] || [];
   const items = arr.map((s, i) => ({ s, i })).filter(x => x.s && x.s.title);
-  const leadHtml = songLibLeadHtml(songLibWeekLead(key));
+  const leadHtml = songLibLeadHtml(songLibWeekLead(key, '主理'), '主理') + songLibLeadHtml(songLibWeekLead(key));   // 主理（主持）和主领（带敬拜）是两个岗位，分两行显示
   if (items.length) {
     const share = `<button class="song-lib-weekedit share" type="button" onclick="songLibOpenWeekShare()"><i class="ti ti-share-3"></i>分享</button>`;
     const elderOn = document.documentElement.classList.contains('elder');   // 长辈模式有自己的竖排样式，不用 2×2
@@ -2475,7 +2481,7 @@ function songLibRenderWeekCard(){
       + (hasScores ? `<button type="button" role="menuitem" onclick="slWkMenuGo('score')"><i class="ti ti-slideshow"></i>按顺序看谱</button>` : '')
       + `<button type="button" role="menuitem" onclick="slWkMenuGo('recent')"><i class="ti ti-history"></i>最近使用</button>`
       + `<button type="button" role="menuitem" onclick="slWkMenuGo('layout')"><i class="ti ${layout === 'grid' ? 'ti-photo' : 'ti-list-numbers'}"></i>${layout === 'grid' ? '切换为缩略图样式' : '切换为 2×2 样式'}</button>`
-      + (isAdmin ? `<button type="button" role="menuitem" onclick="slWkMenuGo('edit')"><i class="ti ti-pencil"></i>修改本周选歌</button>` : '')
+      + (slCanPick() ? `<button type="button" role="menuitem" onclick="slWkMenuGo('edit')"><i class="ti ti-pencil"></i>修改本周选歌</button><button type="button" role="menuitem" onclick="slWkMenuGo('next')"><i class="ti ti-calendar-plus"></i>提前选下周的歌</button>` : '')
       + `</span></span>`;
     host.innerHTML = songLibRecentCardHtml({ key, curKey: key, items, extraHead: share + more, leadHtml, layout, hero: true });
     return;
@@ -2491,6 +2497,7 @@ function songLibRenderWeekCard(){
       <i class="ti ti-music-off"></i>
       <div class="song-lib-weekempty-txt">本周暂未选歌</div>
       <button class="song-lib-weekpick-btn" type="button" onclick="songLibPickWeekSongs()"><i class="ti ti-microphone-2"></i>我是主领，我要选歌</button>
+      <button class="song-lib-weeknext-btn" type="button" onclick="songLibPickWeekSongs(songLibNextWeekKey())"><i class="ti ti-calendar-plus"></i>提前选下周的歌</button>
     </div>
   </section>`;
 }
@@ -6584,26 +6591,95 @@ function updateAdminUI() {
   try { if (!isAdmin && songLibSelMode) songLibBatchExit(); } catch (e) { slDiag(e, 'updateAdminUI'); }
   try { if (songLibTab === 'books') { songLibBooksUpdateAdminUI(); if (!songLibBookCur) songLibBooksRenderList(); } } catch (e) { slDiag(e, 'updateAdminUI'); }
   document.body.classList.toggle('is-admin', isAdmin);
+  document.body.classList.toggle('is-leader', isLeader);
   const b = document.getElementById('songLibAdminBtn');
-  if (b) { b.classList.toggle('active', isAdmin); b.title = isAdmin ? '管理员已登录（点击退出）' : '管理员登录'; b.setAttribute('aria-label', b.title); const bl = b.querySelector('.sl-mi-l'); if (bl) bl.textContent = isAdmin ? '管理员已登录（点此退出）' : '管理员登录'; }
+  if (b) {
+    const lbl = isAdmin ? '管理员已登录（点此退出）'
+      : isLeader ? `主领${leaderInfo && leaderInfo.name ? '：' + leaderInfo.name : ''}已登录（点此退出）`
+      : isLoggedIn ? '已登录，等待管理员确认'
+      : '登录 / 注册主领账号';
+    b.classList.toggle('active', isLoggedIn); b.title = lbl; b.setAttribute('aria-label', lbl);
+    const bl = b.querySelector('.sl-mi-l'); if (bl) bl.textContent = lbl;
+  }
+  const lmb = document.getElementById('songLibLeaderMgrBtn');
+  if (lmb) lmb.style.display = isAdmin ? '' : 'none';
+  try { if (window.LD) LD.onAuth(); } catch (e) { slDiag(e, 'updateAdminUI.LD'); }
   const sb = document.getElementById('songLibStorageBtn');
   if (sb) sb.style.display = isAdmin ? '' : 'none';
   try { renderSongLibFilterBar(); renderSongLibraryGrid(); updateSongLibImportHint(); } catch (e) { slDiag(e, 'updateAdminUI'); }
   try { if (window.slMoreRefresh) slMoreRefresh(); } catch (e) { slDiag(e, 'updateAdminUI'); }
   if (typeof songLibDetailCurrent !== 'undefined' && songLibDetailCurrent) { try { renderSongLibLrc(); renderSongLibDetailKeyChips(); const rnb = document.getElementById('songLibDetailRenameBtn'); if (rnb) rnb.style.display = isAdmin ? '' : 'none'; } catch (e) { slDiag(e, 'updateAdminUI'); } }
 }
+// 判断当前登录的人是什么身份：管理员（在 app_admins 名单里）/ 主领（leader_profiles 里已通过）/ 待确认。
+// 还没执行 supabase_leaders.sql（查不到 app_admins 表）时，沿用老规则：登录了就是管理员。
+const LS_ROLE_CACHE = 'songlibRoleCache';
+function slIsMissingTableErr(err) {
+  if (!err) return false;
+  const m = String(err.message || err.details || err.hint || '').toLowerCase(), c = String(err.code || '');
+  return c === 'PGRST205' || c === '42P01' || m.includes('does not exist') || m.includes('schema cache') || m.includes('could not find the table');
+}
+async function slResolveRole(session) {
+  isAdmin = false; isLeader = false; leaderInfo = null; isLoggedIn = !!session;
+  if (!session || !initSupabaseClient()) return;
+  const uid = session.user && session.user.id;
+  try {
+    const a = await supabaseClient.from('app_admins').select('user_id').eq('user_id', uid).maybeSingle();
+    if (a.error) {
+      if (slIsMissingTableErr(a.error)) { isAdmin = true; return; }   // 还没升级数据库：老规则
+      throw a.error;
+    }
+    if (a.data) { isAdmin = true; try { localStorage.setItem(LS_ROLE_CACHE, JSON.stringify({ uid, role: 'admin' })); } catch (e) { slDiag(e, 'slResolveRole'); } return; }
+    let p = await supabaseClient.from('leader_profiles').select('status,leader_name,requested_name').eq('user_id', uid).maybeSingle();
+    if (p.error) throw p.error;
+    if (!p.data) {   // 数据库触发器没建好 / 老账号：补一条待确认资料
+      const nm = String((session.user.user_metadata && session.user.user_metadata.leader_name) || '').trim().slice(0, 20) || null;
+      const ins = await supabaseClient.from('leader_profiles').insert({ user_id: uid, email: session.user.email || null, requested_name: nm });
+      if (!ins.error) p = { data: { status: 'pending', leader_name: null, requested_name: nm } };
+    }
+    if (p.data) {
+      leaderInfo = { status: p.data.status, name: p.data.leader_name || '', requested: p.data.requested_name || '' };
+      isLeader = p.data.status === 'approved' && !!leaderInfo.name;
+      try { localStorage.setItem(LS_ROLE_CACHE, JSON.stringify({ uid, role: isLeader ? 'leader' : 'pending', info: leaderInfo })); } catch (e) { slDiag(e, 'slResolveRole'); }
+    }
+  } catch (e) {
+    // 网络问题：别把人踢成游客，用上次确认过的身份（真正的权限还是由数据库把关）
+    slDiag(e, 'slResolveRole');
+    try {
+      const c = JSON.parse(localStorage.getItem(LS_ROLE_CACHE) || 'null');
+      if (c && c.uid === uid) { isAdmin = c.role === 'admin'; isLeader = c.role === 'leader'; leaderInfo = c.info || null; }
+    } catch (e2) { slDiag(e2, 'slResolveRole.cache'); }
+  }
+}
 async function syncAuthState() {
-  if (!initSupabaseClient()) { isAdmin = false; updateAdminUI(); return; }
+  if (!initSupabaseClient()) { isAdmin = false; isLeader = false; isLoggedIn = false; leaderInfo = null; updateAdminUI(); return; }
   const { data } = await supabaseClient.auth.getSession();
-  isAdmin = !!data?.session;
+  await slResolveRole(data && data.session);
   updateAdminUI();
-  slSongTagsMigrate();
+  if (isAdmin) slSongTagsMigrate();
 }
 async function onAdminBtnClick() {
-  if (isAdmin) { if (await slConfirm('退出管理员登录？')) adminLogout(); return; }
+  if (isLoggedIn) {
+    if (!isAdmin && !isLeader) {   // 注册了但还没被确认
+      const who = leaderInfo && (leaderInfo.name || leaderInfo.requested);
+      const rejected = leaderInfo && leaderInfo.status === 'rejected';
+      const refresh = !(await _slDialog({
+        message: rejected ? '这个主领账号没有通过管理员确认。如有疑问请联系管理员。' : `账号已登录${who ? '（' + who + '）' : ''}，正在等管理员确认。确认之后就可以选歌了。`,
+        okText: '退出登录', cancelText: '刷新状态', danger: false,
+      }));
+      if (refresh) { await syncAuthState(); showToast(isLeader ? '✅ 已通过确认，可以选歌了' : '还在等待管理员确认', 2500); }
+      else adminLogout();
+      return;
+    }
+    if (await slConfirm(isAdmin ? '退出管理员登录？' : '退出主领账号？', { okText: '退出', danger: false })) adminLogout();
+    return;
+  }
+  slOpenLogin('login');
+}
+function slOpenLogin(mode) {
   document.getElementById('adminLoginError').classList.remove('show');
   document.getElementById('adminLoginPass').value = '';
-  try { document.getElementById('adminLoginEmail').value = localStorage.getItem('songlibAdminEmail') || ''; } catch (e) { slDiag(e, 'onAdminBtnClick'); }
+  try { document.getElementById('adminLoginEmail').value = localStorage.getItem('songlibAdminEmail') || ''; } catch (e) { slDiag(e, 'slOpenLogin'); }
+  try { if (window.LD) LD.setMode(mode || 'login'); } catch (e) { slDiag(e, 'slOpenLogin.LD'); }
   document.getElementById('adminLoginOverlay').classList.add('open');
   setTimeout(() => document.getElementById('adminLoginEmail').focus(), 120);
 }
@@ -6625,24 +6701,30 @@ async function doAdminLogin() {
   const btn = document.getElementById('adminLoginSubmit');
   btn.disabled = true;
   try {
-    const { error } = await supabaseClient.auth.signInWithPassword({ email, password });
+    const { data, error } = await supabaseClient.auth.signInWithPassword({ email, password });
     if (error) {
-      const el = document.getElementById('adminLoginError'); el.textContent = '登录失败：账号或密码不对'; el.classList.add('show');
+      const el = document.getElementById('adminLoginError');
+      el.textContent = /confirm/i.test(error.message || '') ? '登录失败：邮箱还没验证，请先点邮件里的确认链接' : '登录失败：账号或密码不对';
+      el.classList.add('show');
       document.getElementById('adminLoginPass').value = ''; document.getElementById('adminLoginPass').focus();
       return;
     }
     try { localStorage.setItem('songlibAdminEmail', email); } catch (e) { slDiag(e, 'doAdminLogin'); }
-    isAdmin = true;
+    await slResolveRole(data && data.session);
     closeAdminLogin();
     updateAdminUI();
-    showToast('✅ 已登录管理员');
+    if (isAdmin) { showToast('✅ 已登录管理员'); slSongTagsMigrate(); }
+    else if (isLeader) showToast(`✅ 已登录，主领：${leaderInfo.name}`);
+    else if (leaderInfo && leaderInfo.status === 'rejected') showToast('账号没有通过管理员确认，请联系管理员', 4000);
+    else showToast('已登录，等管理员确认后就可以选歌了', 4000);
   } finally { btn.disabled = false; }
 }
 async function adminLogout() {
   try { if (initSupabaseClient()) await supabaseClient.auth.signOut(); } catch (e) { slDiag(e, 'adminLogout'); }
-  isAdmin = false;
+  isAdmin = false; isLeader = false; isLoggedIn = false; leaderInfo = null;
+  try { localStorage.removeItem(LS_ROLE_CACHE); } catch (e) { slDiag(e, 'adminLogout'); }
   updateAdminUI();
-  showToast('已退出管理员');
+  showToast('已退出登录');
 }
 function openSongLibStorageSettings() {
   if (!isAdmin) return;
@@ -6660,9 +6742,16 @@ closeSongLibrary = function () { if (SCHEDULE_PAGE) location.href = SCHEDULE_PAG
 
 // ── 本周选歌（独立页面）：需要管理员登录，从诗歌库里勾选，保存后同步到云端 ──
 let songLibPendingPick = false, weekPickSel = [], weekPickTagFilter = [], weekPickTeach = [];   // weekPickTeach：已选歌曲里被设为「教歌」的歌名（草稿，点保存才写入）
-function songLibPickWeekSongs(){
-  if (!isAdmin) { songLibPendingPick = true; onAdminBtnClick(); return; }   // 先登录，登录成功后自动打开选歌
-  openWeekPick();
+let songLibPendingWeek = '';
+function songLibNextWeekKey(){ const d = new Date(songLibCurWeekKey() + 'T00:00:00'); d.setDate(d.getDate() + 7); return songLibDateKey(d); }
+function songLibPickWeekSongs(wk){
+  wk = (typeof wk === 'string' && wk) ? wk : '';   // 不传 = 本周；传主日日期 = 提前选那一周
+  if (!slCanPick()) {
+    if (isLoggedIn) { onAdminBtnClick(); return; }   // 已登录但还没通过确认：告诉他状态
+    songLibPendingPick = true; songLibPendingWeek = wk; slOpenLogin('login'); return;   // 先登录（也可以切到「注册主领账号」），登录成功后自动打开选歌
+  }
+  if (!isAdmin && window.LD && !LD.canEditWeek(wk || songLibCurWeekKey())) return;   // 那一周的主领不是他：给出提示
+  openWeekPick(wk || undefined);
 }
 // ── 返回键栈：打开一层「页面 / 抽屉」就压一条浏览器历史，手机返回键 / 浏览器后退只会退这一层，
 //    不会把整个诗歌库页面退出去。代码里自己关掉时，会把对应的历史记录一并退掉。
@@ -6791,16 +6880,41 @@ window.addEventListener('popstate', async () => {
 })();
 
 let weekPickInit = '', weekPickSelOpen = false;
+// 选歌可以提前选后面几周：weekPickKey = 正在选的那个主日（默认本周）
+let weekPickKey = '';
+const WEEK_PICK_AHEAD = 3;   // 本周 + 往后 2 周
+function weekPickCurKey(){ return weekPickKey || songLibCurWeekKey(); }
+function weekPickKeys(){
+  const base = new Date(songLibCurWeekKey() + 'T00:00:00');
+  return Array.from({ length: WEEK_PICK_AHEAD }, (_, i) => { const d = new Date(base); d.setDate(base.getDate() + 7 * i); return songLibDateKey(d); });
+}
+function weekPickRenderTabs(){
+  let bar = document.getElementById('weekPickWeekBar');
+  if (!bar) {
+    bar = document.createElement('div'); bar.id = 'weekPickWeekBar'; bar.className = 'ld-weekbar';
+    const box = document.getElementById('weekPickThemeBox'); box.parentNode.insertBefore(bar, box);
+    bar.addEventListener('click', e => { const b = e.target.closest('button[data-k]'); if (b) weekPickSwitch(b.dataset.k); });
+  }
+  const cur = weekPickCurKey(), names = ['本周', '下周', '下下周'];
+  bar.innerHTML = weekPickKeys().map((k, i) => { const d = new Date(k + 'T00:00:00'); return `<button type="button" data-k="${k}" class="${k === cur ? 'on' : ''}">${names[i] || ''}<small>${d.getMonth() + 1}/${d.getDate()}${(songData[k] || []).length ? ' · 已选' + (songData[k] || []).length : ''}</small></button>`; }).join('');
+  const tb = document.getElementById('weekPickThemeBox'); if (tb) tb.style.display = cur === songLibCurWeekKey() ? '' : 'none';   // 本周主题只对本周有意义
+}
+async function weekPickSwitch(k){
+  if (k === weekPickCurKey()) return;
+  if (!isAdmin && window.LD && !LD.canEditWeek(k)) return;   // 那一周的主领不是他
+  if (!(await weekPickGuard())) return;
+  openWeekPick(k, true);
+}
 function weekPickSnapshot(){ return JSON.stringify([weekPickSel, weekPickMarks, weekPickTeach.slice().sort()]); }
 function weekPickDirty(){ return weekPickSnapshot() !== weekPickInit; }
-function openWeekPick(){
-  const key = songLibCurWeekKey();
+function openWeekPick(wk, switching){
+  const key = weekPickKey = wk || songLibCurWeekKey();
   weekPickSel = (songData[key] || []).filter(s => s && s.title).map(s => s.title);
   weekPickTeach = (songData[key] || []).filter(s => s && s.title && s.teach).map(s => s.title);
   const d = new Date(key + 'T00:00:00');
-  document.getElementById('weekPickSub').textContent = `${d.getMonth() + 1}月${d.getDate()}日（周日）`;
+  { const ln = (window.LD && LD.weekLeaders(key).join('、')) || ''; document.getElementById('weekPickSub').textContent = `${d.getMonth() + 1}月${d.getDate()}日（周日）${key !== songLibCurWeekKey() ? ' · 提前选歌' : ''}${ln ? ' · 主领：' + ln : ''}`; }
   document.getElementById('weekPickSearch').value = '';
-  weekPickTagFilter = []; weekPickStale = false; weekPickUnusedMonth = false; weekPickCountSort = ''; weekPickOnlySel = false;
+  weekPickTagFilter = []; weekPickStale = false; weekPickUnusedMonth = false; weekPickCountSort = ''; weekPickOnlySel = false; weekPickLeader = ''; weekPickMineSort = false;
   weekPickMarks = {};
   (songData[key] || []).forEach(s => { if (s && s.title && s.marks && typeof s.marks === 'object') weekPickMarks[s.title] = { marks: JSON.parse(JSON.stringify(s.marks)) }; });
   weekPickSelOpen = false;
@@ -6808,7 +6922,8 @@ function openWeekPick(){
   renderWeekPick();
   document.getElementById('weekPickOverlay').classList.add('open');
   const ls = document.getElementById('weekPickList'); if (ls) ls.scrollTop = 0;
-  slNavOpen('weekpick', weekPickDoClose, weekPickGuard);
+  weekPickRenderTabs();
+  if (!switching) slNavOpen('weekpick', weekPickDoClose, weekPickGuard);
 }
 function weekPickDoClose(){
   document.getElementById('weekPickFilterOverlay').classList.remove('open');
@@ -6832,7 +6947,7 @@ function closeWeekPickFilter(e){
   slNavClosed('weekpickfilter');
 }
 function resetWeekPickFilter(){
-  weekPickTagFilter = []; weekPickStale = false; weekPickUnusedMonth = false; weekPickCountSort = ''; weekPickOnlySel = false;
+  weekPickTagFilter = []; weekPickStale = false; weekPickUnusedMonth = false; weekPickCountSort = ''; weekPickOnlySel = false; weekPickLeader = ''; weekPickMineSort = false;
   renderWeekPick();
 }
 function toggleWeekPickSel(){
@@ -6843,9 +6958,11 @@ function toggleWeekPickSel(){
 let weekPickView = [];
 let weekPickStale = false;   // 只看久未使用
 let weekPickUnusedMonth = false, weekPickCountSort = '';   // 本月未选 / 次数排序：'' | 'desc' | 'asc'
+let weekPickMineSort = false;   // 按「这位主领带过的次数」排序（常选的排前面）
+let weekPickLeader = '';   // 只看这位主领带领过的歌（主领本人 = 自己的名字；管理员可选任何一位；空 = 不筛）
 let weekPickOnlySel = false, weekPickMarks = {};   // 只看已选 / 标记草稿（title → {marks}），点「保存」才写入
 function weekPickStats(){
-  const key = songLibCurWeekKey();
+  const key = weekPickCurKey();
   const ym = key.slice(0, 7), y = key.slice(0, 4) + '-';
   const map = new Map();
   Object.keys(songData || {}).forEach(k => {
@@ -6871,12 +6988,22 @@ function renderWeekPick(){
   const stats = weekPickStats();
   if (!weekPickSel.length) weekPickOnlySel = false;
   const stOf = s => stats.get((s.title || '').trim()) || { year: 0, month: 0, last: '' };
+  const hist = (window.LD && weekPickLeader) ? LD.history(weekPickLeader) : null;   // 这位主领带过的歌：歌名 → { count, last }
+  const hOf = s => hist && hist.get((s.title || '').trim());
+  const myHist = (!hist && window.LD && isLeader && !isAdmin && leaderInfo && leaderInfo.name) ? LD.history(leaderInfo.name) : null;   // 主领没开筛选时，每首歌下面也标出「我带过几次」
   let list = songLibrary.slice().sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt))
     .filter(s => !kw || s.title.toLowerCase().includes(kw) || songLibPyMatch(s.title, kw) || (s.tags || []).some(t => t.toLowerCase().includes(kw)))
     .filter(s => !weekPickTagFilter.length || weekPickTagFilter.every(t => songLibHasTag(s, t)))
     .filter(s => !weekPickUnusedMonth || stOf(s).month === 0)
     .filter(s => !weekPickStale || ['stale', 'never'].includes(songLibUsageState(s).state))
-    .filter(s => !weekPickOnlySel || weekPickSel.includes(s.title));
+    .filter(s => !weekPickOnlySel || weekPickSel.includes(s.title))
+    .filter(s => !hist || hOf(s));
+  if (hist && !weekPickCountSort) list.sort((a, b) => hOf(b).last.localeCompare(hOf(a).last));   // 他最近带过的排前面
+  const sortH = hist || myHist;
+  if (weekPickMineSort && sortH && !weekPickCountSort) {   // 常选的排前面：带过次数多→少，同样多的最近带过的在前，没带过的排最后（保持原来的顺序）
+    const g = s => sortH.get((s.title || '').trim());
+    list = list.map((s, i) => ({ s, i, h: g(s) })).sort((a, b) => (b.h ? b.h.count : 0) - (a.h ? a.h.count : 0) || (b.h ? b.h.last : '').localeCompare(a.h ? a.h.last : '') || a.i - b.i).map(x => x.s);
+  }
   if (weekPickCountSort) {
     const dir = weekPickCountSort === 'desc' ? -1 : 1;
     list.sort((a, b) => {
@@ -6886,20 +7013,28 @@ function renderWeekPick(){
     });
   }
   const fb = document.getElementById('weekPickFilterBar');
-  const monthLbl = (parseInt(songLibCurWeekKey().slice(5, 7), 10)) + '月';
+  const monthLbl = (parseInt(weekPickCurKey().slice(5, 7), 10)) + '月';
   fb.innerHTML =
     (weekPickSel.length ? `<button type="button" class="week-pick-tag${weekPickOnlySel ? ' on' : ''}" data-f="sel"><i class="ti ti-checks"></i>只看已选 ${weekPickSel.length}</button>` : '') +
     `<button type="button" class="week-pick-tag warn${weekPickUnusedMonth ? ' on' : ''}" data-f="month"><i class="ti ti-calendar-off"></i>${monthLbl}未选</button>` +
     `<button type="button" class="week-pick-tag warn${weekPickStale ? ' on' : ''}" data-f="stale"><i class="ti ti-hourglass-high"></i>久未使用</button>` +
-    `<button type="button" class="week-pick-tag rank${weekPickCountSort ? ' on' : ''}" data-f="count"><i class="ti ti-trophy"></i>次数${weekPickCountSort === 'desc' ? ' 多→少' : weekPickCountSort === 'asc' ? ' 少→多' : ''}</button>`;
+    `<button type="button" class="week-pick-tag rank${weekPickCountSort ? ' on' : ''}" data-f="count"><i class="ti ti-trophy"></i>次数${weekPickCountSort === 'desc' ? ' 多→少' : weekPickCountSort === 'asc' ? ' 少→多' : ''}</button>` +
+    (window.LD ? LD.pickFilterHtml(weekPickLeader, weekPickMineSort) : '');
   if (!fb._bound) {
     fb._bound = true;
+    fb.addEventListener('change', e => {   // 管理员：下拉选一位主领
+      const sel = e.target.closest && e.target.closest('select[data-f="leader"]'); if (!sel) return;
+      weekPickLeader = sel.value; renderWeekPick();
+    });
     fb.addEventListener('click', e => {
       const b = e.target.closest('button'); if (!b) return;
       if (b.dataset.f === 'month') weekPickUnusedMonth = !weekPickUnusedMonth;
       else if (b.dataset.f === 'stale') weekPickStale = !weekPickStale;
       else if (b.dataset.f === 'sel') weekPickOnlySel = !weekPickOnlySel;
-      else weekPickCountSort = weekPickCountSort === '' ? 'desc' : weekPickCountSort === 'desc' ? 'asc' : '';
+      else if (b.dataset.f === 'minesort') { weekPickMineSort = !weekPickMineSort; if (weekPickMineSort) weekPickCountSort = ''; }
+      else if (b.dataset.f === 'mine') weekPickLeader = weekPickLeader ? '' : (leaderInfo && leaderInfo.name) || '';
+      else if (b.dataset.f === 'hist') { if (window.LD) LD.openHistory(weekPickLeader || (leaderInfo && leaderInfo.name) || ''); return; }
+      else { weekPickCountSort = weekPickCountSort === '' ? 'desc' : weekPickCountSort === 'desc' ? 'asc' : ''; if (weekPickCountSort) weekPickMineSort = false; }
       renderWeekPick();
     });
   }
@@ -6919,8 +7054,8 @@ function renderWeekPick(){
     });
   }
   weekPickView = list;
-  document.getElementById('weekPickResultCount').textContent = songLibrary.length ? `共 ${list.length} 首${(weekPickUnusedMonth || weekPickStale || weekPickTagFilter.length || kw || weekPickOnlySel) ? '（已筛选）' : ''} · 次数为今年已用次数` : '';
-  const nFilter = (weekPickUnusedMonth ? 1 : 0) + (weekPickStale ? 1 : 0) + (weekPickOnlySel ? 1 : 0) + (weekPickCountSort ? 1 : 0) + weekPickTagFilter.length;
+  document.getElementById('weekPickResultCount').textContent = songLibrary.length ? `共 ${list.length} 首${(weekPickUnusedMonth || weekPickStale || weekPickTagFilter.length || kw || weekPickOnlySel || weekPickLeader) ? '（已筛选）' : ''} · 次数为今年已用次数` : '';
+  const nFilter = (weekPickMineSort ? 1 : 0) + (weekPickLeader ? 1 : 0) + (weekPickUnusedMonth ? 1 : 0) + (weekPickStale ? 1 : 0) + (weekPickOnlySel ? 1 : 0) + (weekPickCountSort ? 1 : 0) + weekPickTagFilter.length;
   const fbtn = document.getElementById('weekPickFilterBtn');
   if (fbtn) {
     fbtn.classList.toggle('active', nFilter > 0);
@@ -6948,7 +7083,9 @@ function renderWeekPick(){
     const idx = weekPickSel.indexOf(s.title);
     const src = s.keys[0]?.src || '';
     const st = stOf(s);
-    const usage = `<span class="week-pick-usage">今年 <b>${st.year}</b> 次${st.last ? ' · 最近 ' + songLibBrDate(new Date(st.last + 'T00:00:00')) : ''}${st.month > 0 ? ' · <span class="warn">本月已用</span>' : ''}${(() => { const u = songLibUsageState(s); return u.state === 'stale' ? ' · <span class="warn">' + songLibStaleText(u.weeks) + '</span>' : u.state === 'never' ? ' · <span class="warn">从未使用</span>' : ''; })()}</span>`;
+    const hh = hOf(s) || (myHist && myHist.get((s.title || '').trim())) || null;
+    const mine = hh ? `<span class="week-pick-usage mine"><i class="ti ti-microphone-2"></i>${weekPickLeader && isAdmin ? escapeHtml(weekPickLeader) : '我'}带过 <b>${hh.count}</b> 次 · 最近 ${songLibBrDate(new Date(hh.last + 'T00:00:00'))}</span>` : '';
+    const usage = mine + `<span class="week-pick-usage">今年 <b>${st.year}</b> 次${st.last ? ' · 最近 ' + songLibBrDate(new Date(st.last + 'T00:00:00')) : ''}${st.month > 0 ? ' · <span class="warn">本月已用</span>' : ''}${(() => { const u = songLibUsageState(s); return u.state === 'stale' ? ' · <span class="warn">' + songLibStaleText(u.weeks) + '</span>' : u.state === 'never' ? ' · <span class="warn">从未使用</span>' : ''; })()}</span>`;
     return `<div class="week-pick-row${idx >= 0 ? ' on' : ''}" onclick="weekPickToggle('${s.id}')">
       <div class="week-pick-thumb${src ? ' pv' : ''}"${src ? ` onclick="event.stopPropagation();weekPickPreview('${s.id}')" title="点击预览歌谱"` : ''}>${src ? `<img src="${src}" alt="" loading="lazy" referrerpolicy="no-referrer">` : '<i class="ti ti-photo"></i>'}</div>
       <span class="week-pick-name">${escapeHtml(s.title)}${idx >= 0 && weekPickTeach.includes(s.title) ? '<span class="week-pick-tcbadge"><i class="ti ti-school"></i>教歌</span>' : ''}${idx >= 0 && weekPickMarkCount(s.title) ? '<span class="week-pick-mkbadge"><i class="ti ti-writing"></i>已标记</span>' : ''}${usage}${(s.tags && s.tags.length) ? `<span class="week-pick-tags">${s.tags.map(t => '#' + escapeHtml(t)).join(' ')}</span>` : ''}</span>
@@ -6992,7 +7129,7 @@ function weekPickMarkCount(title){
   return h && h.marks ? Object.values(h.marks).reduce((n, a) => n + (Array.isArray(a) ? a.length : 0), 0) : 0;
 }
 function weekPickSrcOf(title){
-  const old = (songData[songLibCurWeekKey()] || []).find(s => s && s.title === title);
+  const old = (songData[weekPickCurKey()] || []).find(s => s && s.title === title);
   return (old && old.src) || (findSongLibEntryByTitle(title)?.keys?.[0]?.src) || '';
 }
 function weekPickLbItem(title, songId){
@@ -7037,10 +7174,10 @@ function weekPickPlay(id){
   if (x) quickPlaySongAudio(x.title);
 }
 async function saveWeekPick(){
-  if (!isAdmin) { showToast('请先登录管理员'); return; }
-  const key = songLibCurWeekKey();
+  if (!slCanPick()) { showToast('请先登录'); return; }
+  const key = weekPickCurKey();
   const old = songData[key] || [];
-  songData[key] = weekPickSel.map(title => {
+  const next = weekPickSel.map(title => {
     const o = old.find(s => s.title === title);
     let src = (o && o.src) || (findSongLibEntryByTitle(title)?.keys?.[0]?.src) || '';
     if (src.startsWith('data:')) src = '';   // 不把巨大的 base64 图片塞进每周排班数据
@@ -7050,23 +7187,41 @@ async function saveWeekPick(){
     if (weekPickTeach.includes(title)) item.teach = true;   // 本周教歌
     return item;
   });
+  songData[key] = next;
   weekPickDoClose();
   slNavClosed('weekpick');
   renderSongLibraryGrid();
+  try { songLibRenderWeekCard(); } catch (e) { slDiag(e, 'saveWeekPick.card'); }
   try {
-    await syncRemoteField('song_data', songData);
-    showToast('☁️ 本周诗歌已保存');
+    if (isAdmin) await syncRemoteField('song_data', songData);
+    else await leaderSaveWeekRemote(key, next);   // 主领：走专用接口，只能改这一周
+    { const d = new Date(key + 'T00:00:00'); showToast(key === songLibCurWeekKey() ? '☁️ 本周诗歌已保存' : `☁️ ${d.getMonth() + 1}月${d.getDate()}日的诗歌已保存`); }
   } catch (e) {
     console.error('同步本周诗歌失败', e);
-    showToast('已显示在页面上，但云端保存失败，请稍后再试', 3500);
+    if (!isAdmin) {   // 主领保存失败：撤回页面上的改动，免得看起来已经保存了
+      songData[key] = old;
+      try { renderSongLibraryGrid(); songLibRenderWeekCard(); } catch (e2) { slDiag(e2, 'saveWeekPick.revert'); }
+      showToast('保存失败：' + (getSupabaseErrorMessage(e) || '请稍后再试'), 5000);
+    } else showToast('已显示在页面上，但云端保存失败，请稍后再试', 3500);
   }
+}
+// 主领保存：调数据库里的 leader_save_week_songs（会再检查一遍「已确认 + 本周主领是他」）
+async function leaderSaveWeekRemote(key, arr){
+  if (!initSupabaseClient()) throw new Error('云端未连接');
+  const { error } = await supabaseClient.rpc('leader_save_week_songs', { p_week: key, p_songs: arr });
+  if (error) {
+    if (/leader_save_week_songs|PGRST202|42883/i.test(getSupabaseErrorMessage(error) + (error.code || ''))) throw new Error('数据库还没升级：请管理员先在 Supabase 执行 supabase_leaders.sql');
+    throw error;
+  }
+  remoteBaseSet('song_data', songData);
+  try { songLibCacheRemoteState(); } catch (e) { slDiag(e, 'leaderSaveWeekRemote'); }
 }
 (function () {
   const _doAdminLogin = doAdminLogin;
   doAdminLogin = async function () {
     const wasPending = songLibPendingPick;
     await _doAdminLogin.apply(this, arguments);
-    if (isAdmin && wasPending) { songLibPendingPick = false; openWeekPick(); }
+    if (slCanPick() && wasPending) { songLibPendingPick = false; const w = songLibPendingWeek; songLibPendingWeek = ''; songLibPickWeekSongs(w); }
   };
   const _closeAdminLogin = closeAdminLogin;
   closeAdminLogin = function () {
@@ -7084,7 +7239,7 @@ const mk = { on: false, tool: 'pen', color: MK_COLORS[0], size: 1, show: true, s
 function mkHash(str){ let h = 5381; for (let i = 0; i < str.length; i++) h = ((h << 5) + h + str.charCodeAt(i)) | 0; return (h >>> 0).toString(36); }
 function mkKeyOf(s){ return s && s.src ? mkHash(String(s.src).replace(/\?.*$/, '')) : ''; }
 function mkOwner(s){ if (!s) return null; try { return typeof s.getMarkOwner === 'function' ? s.getMarkOwner() : (s.markOwner || null); } catch (_) { return null; } }
-function mkCanEdit(s){ return !!(s && s.src && isAdmin && typeof s.getMarkOwner === 'function' && mkOwner(s)); }   // 只有「选本周诗歌」里打开的谱子才能涂改
+function mkCanEdit(s){ return !!(s && s.src && slCanPick() && typeof s.getMarkOwner === 'function' && mkOwner(s)); }   // 只有「选本周诗歌」里打开的谱子才能涂改
 function mkStrokesOf(s){ const o = mkOwner(s), k = mkKeyOf(s), a = o && o.marks && o.marks[k]; return Array.isArray(a) ? a : []; }
 function mkR4(v){ return Math.round(v * 10000) / 10000; }
 function mkClone(a){ return JSON.parse(JSON.stringify(a)); }
@@ -7221,7 +7376,7 @@ function mkCommitText(){
 // ── 工具栏动作 ──
 function mkEnter(){
   const s = mk.song || lightboxSongs[lightboxIndex]; if (!s) return;
-  if (!isAdmin) { showToast('管理员登录后才能标记歌谱'); return; }
+  if (!slCanPick()) { showToast('登录后才能标记歌谱'); return; }
   if (!mkCanEdit(s)) { showToast(typeof s.pickToggle === 'function' ? '先把这首歌选入本周，再标记' : '这首歌暂时不能标记'); return; }
   mk.on = true; mk.show = true; mkSyncUI(); mkLayout();
 }
@@ -7252,7 +7407,7 @@ function lightboxTogglePick(){
 }
 function mkSyncUI(){
   const lb = lbvEl('lightbox'); if (!lb) return;
-  const s = mk.song, ctxOk = !!(s && typeof s.getMarkOwner === 'function' && s.src && isAdmin), canPick = !!(s && typeof s.pickToggle === 'function');
+  const s = mk.song, ctxOk = !!(s && typeof s.getMarkOwner === 'function' && s.src && slCanPick()), canPick = !!(s && typeof s.pickToggle === 'function');
   const hasMarks = mk.strokes.length > 0;
   lb.classList.toggle('mk-on', mk.on);
   lb.dataset.mkTool = mk.tool;
@@ -7865,7 +8020,7 @@ async function bootstrapSongLibPage() {
   songLibWeekDataState = 'pending';             // 云端数据回来前，本周卡片先显示骨架，免得误报「暂未选歌」
   openSongLibrary();                      // 先显示骨架，再用本机缓存 / 云端数据画出页面
   if (initSupabaseClient()) {
-    try { supabaseClient.auth.onAuthStateChange((_e, session) => { const now = !!session; if (now !== isAdmin) { isAdmin = now; updateAdminUI(); if (now) slSongTagsMigrate(); } }); } catch (e) { slDiag(e, 'bootstrapSongLibPage'); }
+    try { supabaseClient.auth.onAuthStateChange((ev, session) => { if (ev === 'SIGNED_OUT' || (!!session !== isLoggedIn && ev !== 'INITIAL_SESSION')) { setTimeout(async () => { await slResolveRole(session); updateAdminUI(); if (isAdmin) slSongTagsMigrate(); }, 0); } }); } catch (e) { slDiag(e, 'bootstrapSongLibPage'); }
     try {
       await loadRemoteSongState();
       songLibWeekDataState = 'ok';

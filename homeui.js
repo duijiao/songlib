@@ -33,6 +33,12 @@
         sub: '大家上传的诗歌，通过后才会收进诗歌库', run: () => SU.open(),
       });
     } catch (e) { diag(e, 'slMore.todo.su'); }
+    try {
+      if (window.LD && LD.pendingCount()) a.push({
+        icon: 'ti-user-check', label: LD.pendingCount() + ' 个主领账号待确认',
+        sub: '确认之后他们才能选歌', run: () => LD.openManage(),
+      });
+    } catch (e) { diag(e, 'slMore.todo.ld'); }
     return a;
   }
 

@@ -308,10 +308,10 @@
     const list = $('sgList');
     if (!st.agg.length) { list.innerHTML = '<div class="sg-empty">还没有人点歌，来当第一个吧</div>'; return; }
     list.innerHTML = st.agg.map((a, i) => {
-      const rs = (isAdmin ? a.reasons.slice(0, 5) : a.reasons.slice(0, 2))
+      const rs = (slCanPick() ? a.reasons.slice(0, 5) : a.reasons.slice(0, 2))
         .map(r => `<div class="sg-reason">「${esc(r.text)}」<span>— ${esc(r.nick || '匿名')}</span></div>`).join('');
       const badges = (a.inWeek ? '<span class="sg-badge ok">已排入本周歌单</span>' : '') + (!a.lib ? '<span class="sg-badge">库里还没有</span>' : '');
-      const adm = isAdmin ? `<div class="sg-adm">${a.lib && !a.inWeek ? `<button type="button" onclick="SG.admAdd(${i})" title="加入本周歌单"><i class="ti ti-playlist-add"></i></button>` : ''}<button type="button" onclick="SG.admHide(${i})" title="忽略这首"><i class="ti ti-eye-off"></i></button></div>` : '';
+      const adm = slCanPick() ? `<div class="sg-adm">${a.lib && !a.inWeek ? `<button type="button" onclick="SG.admAdd(${i})" title="加入本周歌单"><i class="ti ti-playlist-add"></i></button>` : ''}${isAdmin ? `<button type="button" onclick="SG.admHide(${i})" title="忽略这首"><i class="ti ti-eye-off"></i></button>` : ''}</div>` : '';
       return `<div class="sg-item"><div class="sg-thumb${a.lib && a.lib.keys && a.lib.keys.length ? ' pv' : ''}"${a.lib ? ` onclick="SG.preview(${i})"` : ''}>${thumbHtml(a.lib)}</div>
         <div class="sg-info"><div class="sg-name">${esc(a.title)}${badges}</div>
         <div class="sg-sub"><b>${a.count}</b> 人想唱</div>${rs}</div>
@@ -388,7 +388,7 @@
     }, 0);
   }
   function admAdd(i) {
-    const a = st.agg[i]; if (!isAdmin || !a) return;
+    const a = st.agg[i]; if (!slCanPick() || !a) return;
     if (!a.lib) { toast('这首还不在诗歌库里，先上传谱子再加入歌单'); return; }
     closeBox(); addToPick(a.lib.title);
   }
@@ -405,7 +405,7 @@
   // ───────── 主题弹窗 ─────────
   function recRowHtml(r, i) {
     const chips = r.why.map(w => `<span class="sg-why">${esc(w)}</span>`).join('') + r.warn.map(w => `<span class="sg-warn">${esc(w)}</span>`).join('');
-    const act = isAdmin
+    const act = slCanPick()
       ? `<button type="button" class="sg-go" onclick="SG.admAddRec(${i})"><i class="ti ti-playlist-add"></i>加入</button>`
       : (st.reqOk ? `<button type="button" class="sg-go" onclick="SG.wantRec(${i})">点这首</button>` : '');
     return `<div class="sg-item"><div class="sg-thumb${r.s.keys && r.s.keys.length ? ' pv' : ''}" onclick="SG.previewRec(${i})">${thumbHtml(r.s)}</div>
@@ -487,7 +487,7 @@
     if (error) { diag(error, 'clearTheme'); toast('操作失败：需要先登录管理员'); return; }
     st.theme = null; st.editing = false; st.recKey = ''; refreshAll(); toast('已清除');
   }
-  function admAddRec(i) { const r = st.rec[i]; if (!isAdmin || !r) return; closeTheme(); addToPick(r.s.title); }
+  function admAddRec(i) { const r = st.rec[i]; if (!slCanPick() || !r) return; closeTheme(); addToPick(r.s.title); }
   function wantRec(i) { const r = st.rec[i]; if (!r) return; closeTheme(); openBox({ title: r.s.title, id: r.s.id }); }
   function previewRec(i) { const r = st.rec[i]; if (r) previewSong(r.s); }
 
@@ -499,7 +499,7 @@
       const th = theme(), r = th ? recs().slice(0, 8) : [];
       const reqs = aggregate().filter(a => a.lib).slice(0, 8);
       const chip = (title, cls, sub, onclick) => `<button type="button" class="sg-chip${cls}" onclick="${onclick}"><b>${esc(title)}</b>${sub ? `<small>${esc(sub)}</small>` : ''}</button>`;
-      html += `<div class="sg-pick-head"><i class="ti ti-bulb"></i><span>${th ? '本周主题：<b>' + esc(th.title) + '</b>' : '还没设置本周主题'}</span><button type="button" onclick="SG.openTheme()">${th ? '详情' : '去设置'}</button></div>`;
+      html += `<div class="sg-pick-head"><i class="ti ti-bulb"></i><span>${th ? '本周主题：<b>' + esc(th.title) + '</b>' : '还没设置本周主题'}</span><button type="button" onclick="SG.openTheme()">${th || !isAdmin ? '详情' : '去设置'}</button></div>`;
       if (th) html += r.length
         ? `<div class="sg-pick-row">${r.map((x, i) => chip(x.s.title, weekPickSel.includes(x.s.title) ? ' on' : '', x.why[0] || '', `SG.pickRec(${i})`)).join('')}</div>`
         : '<div class="sg-dim sg-pick-none">暂时没有匹配主题的歌，可以在主题里补充关键词</div>';
