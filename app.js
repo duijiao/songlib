@@ -2930,9 +2930,9 @@ function songLibSearchCtaHtml(){
 }
 
 const SONGLIB_DS_DEFAULTS = {
-  apiBase: 'https://12180.net:8819/api',               // 诗歌本接口
+  apiBase: 'https://api.shigeben.xyz/api',             // 诗歌本接口（新版主站；搜索 / 歌词 / 设备注册 / 图片节点发现都走它）
   searchApiBase: 'https://1.hfx1dapi.xyz:8811/api',    // 诗歌本「歌词搜索」接口（POST /image/search）；不通时自动退回 apiBase
-  imageApiBase: 'https://23.400400.icu:9003/api',      // 诗歌本歌谱图片接口
+  imageApiBase: 'https://23.hxoihyia.xyz:9013/api',    // 诗歌本歌谱图片接口（只是「备选节点」：实际会先用 /hosts 自动发现的优选节点）
   azmBase: 'https://azmapi.djshgzs233.workers.dev/',   // 赞美网接口
 };
 
@@ -2946,7 +2946,7 @@ const SONGLIB_DS_APP_ID = 'hymnweb';
 
 const SONGLIB_DS_APP_SECRET = 'jAZf5lkMJ4aKG6';
 
-const SONGLIB_DS_APP_VER = '26.10.9';
+const SONGLIB_DS_APP_VER = '26.11.30';
 
 const SONGLIB_DS_KEY_LOCAL_ID = 'HymnDeviceId';
 
@@ -3123,32 +3123,139 @@ function songLibDsExtractTicket(payload){
   return null;
 }
 
-async function songLibDsRequestImageUrl(id){
-  const base = songLibDsCfg().imageApiBase.trim().replace(/\/+$/, '');
-  if (!base) throw new Error('未配置诗歌本图片接口地址');
-  if (!songLibDsHasCrypto()) throw new Error('CryptoJS 未加载，无法签名请求');
-  if (!songLibDeviceSignId) await songLibDsRegisterDevice();
-  const url = new URL(base + '/download/ticket');
-  url.searchParams.set('id', String(id));
-  url.searchParams.set('type', 'image');
-  let res;
-  try { res = await fetch(url.toString(), { headers: songLibDsMakeHeaders() }); }
-  catch (e) { throw new Error('无法读取票据接口（跨域或网络不可达）'); }
+// 设备注册只做一次：并发的取图 / 发现节点都等同一个注册请求，免得触发「注册过于频繁」冷却
+let songLibDsRegP = null;
+function songLibDsEnsureDevice(){
+  if (songLibDeviceSignId) return Promise.resolve(true);
+  if (!songLibDsRegP) songLibDsRegP = songLibDsRegisterDevice().then(r => !!r).catch(() => false).finally(() => { songLibDsRegP = null; });
+  return songLibDsRegP;
+}
+
+// ── 图片节点（新版接口）──────────────────────────────────────────────
+// 新版把歌谱图片放在若干「下载节点」上，节点地址会变：GET {apiBase}/hosts（请求头 ver:3）返回 downloadHosts，
+// type 为 1 / 3 的可以取图。取图前先发现节点、按速度 / 响应时间择优，再依次向各节点申请凭证，直到成功；
+// 成功的节点记在本机（下次直接用），失败的节点短暂拉黑，避免每张图都先等一遍超时。
+const SONGLIB_DS_HOSTS_KEY = 'HymnImgHosts.v1';       // { t, list:[url…] }  最近一次发现的节点
+const SONGLIB_DS_HOSTGOOD_KEY = 'HymnImgHostGood.v1'; // 最近一次取图成功的节点
+const SONGLIB_DS_HOSTS_TTL = 10 * 60 * 1000;
+const SONGLIB_DS_HOST_BAD_MS = 2 * 60 * 1000;
+const SONGLIB_DS_HOST_TIMEOUT = 9000;
+const SONGLIB_DS_IMG_FALLBACKS = ['https://23.hxoihyia.xyz:9013/api', 'https://23.400400.icu:9003/api'];   // 都发现不到时的保底
+
+let songLibDsHosts = { t: 0, list: [] };
+let songLibDsHostsP = null;
+const songLibDsHostBad = new Map();   // url → 拉黑到什么时候
+try {
+  const h = JSON.parse(localStorage.getItem(SONGLIB_DS_HOSTS_KEY) || 'null');
+  if (h && Array.isArray(h.list)) songLibDsHosts = { t: Number(h.t) || 0, list: h.list.filter(x => typeof x === 'string') };
+} catch (e) { slDiag(e, 'songLibDsHosts.load'); }
+
+function songLibDsNormHost(v){
+  let x = String(v || '').trim().replace(/\/+$/, '');
+  if (!x) return '';
+  if (!/^https?:\/\//i.test(x)) x = 'https://' + x;
+  return x;
+}
+
+function songLibDsFetchT(url, opt, ms){
+  const ac = typeof AbortController === 'function' ? new AbortController() : null;
+  const t = ac ? setTimeout(() => ac.abort(), ms) : 0;
+  return fetch(url, Object.assign({}, opt, ac ? { signal: ac.signal } : {})).finally(() => clearTimeout(t));
+}
+
+async function songLibDsDiscoverHosts(force = false){
+  const fresh = songLibDsHosts.list.length && Date.now() - songLibDsHosts.t < SONGLIB_DS_HOSTS_TTL;
+  if (!force && fresh) return songLibDsHosts.list;
+  if (songLibDsHostsP) return songLibDsHostsP;
+  songLibDsHostsP = (async () => {
+    const base = songLibDsNormHost(songLibDsCfg().apiBase);
+    if (!base || !songLibDsHasCrypto()) return songLibDsHosts.list;
+    await songLibDsEnsureDevice();
+    try {
+      const headers = songLibDsMakeHeaders(); headers.ver = '3';
+      const res = await songLibDsFetchT(base + '/hosts', { headers }, SONGLIB_DS_HOST_TIMEOUT);
+      const raw = await res.text();
+      let payload; try { payload = JSON.parse(raw); } catch (e) { payload = { raw }; }
+      if (!res.ok) throw new Error(`/hosts HTTP ${res.status}：${(payload.msg || payload.message || raw).toString().slice(0, 100)}`);
+      if (payload && payload.msg) throw new Error(payload.msg);
+      const d = (payload && (payload.result || payload.data)) || {};
+      const rows = (Array.isArray(d.downloadHosts) ? d.downloadHosts : [])
+        .filter(x => x && x.url && (Number(x.type) === 1 || Number(x.type) === 3))
+        .map(x => ({ url: songLibDsNormHost(x.url), avg: Number(x.avgSpeed || 0), rt: Number(x.responseTime || 999999) }))
+        .filter(x => x.url);
+      rows.sort((a, b) => (b.avg - a.avg) || (a.rt - b.rt));   // 速度快、响应快的在前（和官方网页一致）
+      const list = [...new Set(rows.map(x => x.url))];
+      if (list.length) {
+        songLibDsHosts = { t: Date.now(), list };
+        try { localStorage.setItem(SONGLIB_DS_HOSTS_KEY, JSON.stringify(songLibDsHosts)); } catch (e) { slDiag(e, 'songLibDsDiscoverHosts.save'); }
+      }
+    } catch (e) { slDiag(e, 'songLibDsDiscoverHosts'); songLibDsHosts.t = Date.now() - SONGLIB_DS_HOSTS_TTL + 30000; }   // 发现失败：30 秒后再试，期间用旧列表 / 保底节点
+    return songLibDsHosts.list;
+  })().finally(() => { songLibDsHostsP = null; });
+  return songLibDsHostsP;
+}
+
+function songLibDsImageHostCandidates(){
+  let good = ''; try { good = songLibDsNormHost(localStorage.getItem(SONGLIB_DS_HOSTGOOD_KEY)); } catch (e) { slDiag(e, 'songLibDsImageHostCandidates'); }
+  const all = [...new Set([good, ...songLibDsHosts.list, songLibDsNormHost(songLibDsCfg().imageApiBase), ...SONGLIB_DS_IMG_FALLBACKS].filter(Boolean))];
+  const now = Date.now();
+  const ok = all.filter(h => !(songLibDsHostBad.get(h) > now));
+  return ok.length ? ok : all;   // 全部都在「拉黑」期时也要试一遍，不能直接放弃
+}
+
+function songLibDsMarkHostBad(h){ if (h) songLibDsHostBad.set(h, Date.now() + SONGLIB_DS_HOST_BAD_MS); }
+
+async function songLibDsTicketFromHost(host, id){
+  const tu = new URL(host + '/download/ticket');
+  tu.searchParams.set('id', String(id));
+  tu.searchParams.set('type', 'image');
+  const res = await songLibDsFetchT(tu.toString(), { headers: songLibDsMakeHeaders() }, SONGLIB_DS_HOST_TIMEOUT);
   const raw = await res.text();
   let payload; try { payload = JSON.parse(raw); } catch (e) { payload = { raw }; }
   if (!res.ok) throw new Error('获取凭证失败 HTTP ' + res.status + '：' + (payload.msg || payload.message || raw).toString().slice(0, 120));
   if (payload?.msg) throw new Error(payload.msg);
   const t = songLibDsExtractTicket(payload);
   if (!t || !t.ticket || t.expires == null) throw new Error('响应中未找到 ticket / expires');
-  const u = new URL(base + '/download/image');
+  const exp = Number(t.expires);
+  const expMs = exp > 1e12 ? exp : exp * 1000;
+  if (expMs <= Date.now() + 1000) throw new Error('服务器返回的图片凭证已过期');
+  const u = new URL(host + '/download/image');
   u.searchParams.set('id', String(id));
   u.searchParams.set('expires', String(t.expires));
   u.searchParams.set('ticket', String(t.ticket));
-  return { url: u.toString(), expires: Number(t.expires) };
+  return { url: u.toString(), expires: expMs / 1000, host };
+}
+
+async function songLibDsRequestImageUrl(id){
+  if (!songLibDsHasCrypto()) throw new Error('CryptoJS 未加载，无法签名请求');
+  await songLibDsEnsureDevice();
+  try { await songLibDsDiscoverHosts(); } catch (e) { slDiag(e, 'songLibDsRequestImageUrl.discover'); }
+  const cands = songLibDsImageHostCandidates();
+  if (!cands.length) throw new Error('没有可用的图片节点');
+  let firstErr = null, lastErr = null;
+  for (const host of cands) {
+    try {
+      const r = await songLibDsTicketFromHost(host, id);
+      try { localStorage.setItem(SONGLIB_DS_HOSTGOOD_KEY, host); } catch (e) { slDiag(e, 'songLibDsRequestImageUrl.good'); }
+      songLibDsHostBad.delete(host);
+      return r;
+    } catch (e) {
+      const m = e && e.name === 'AbortError' ? new Error('图片节点响应超时') : e;
+      lastErr = m; if (!firstErr) firstErr = m;
+      // 业务错误（没登录 / 无权限 / 凭证被拒）换节点也一样，不用把所有节点都试一遍
+      if (/HTTP 40[13]|登录|权限|token|无效|未授权/i.test(String(m && m.message))) throw m;
+      songLibDsMarkHostBad(host);
+    }
+  }
+  // 所有节点都不行：可能是节点列表过期了，强制重新发现一次再给下一次机会
+  songLibDsHosts.t = 0;
+  const msg = (lastErr && lastErr.message) || '未知错误';
+  throw new Error(/Failed to fetch|NetworkError|Load failed/i.test(msg) ? '无法读取图片节点（跨域限制或网络不可达），已试 ' + cands.length + ' 个节点' : msg);
 }
 
 function songLibDsGetImageUrl(id, force = false){
   const c = songLibDsTicketCache.get(id);
+  if (force && c) { songLibDsMarkHostBad(c.host); songLibDsTicketCache.delete(id); }   // 手动重试：刚才那个节点多半有问题，换一个
   if (!force && c && c.expires * 1000 > Date.now() + 60000) return Promise.resolve(c.url);
   if (!force && songLibDsTicketInflight.has(id)) return songLibDsTicketInflight.get(id);
   const p = songLibDsEnqueue(() => songLibDsRequestImageUrl(id))
@@ -3212,7 +3319,7 @@ async function songLibDsFetchHymn(keyword){
   url.searchParams.set('key', keyword);
   url.searchParams.set('bookId', skipId ? '0' : String(bookId));
   url.searchParams.set('musicType', '0');
-  if (!songLibDeviceSignId) await songLibDsRegisterDevice();
+  if (!songLibDeviceSignId) await songLibDsEnsureDevice();
   let r;
   try { r = await songLibDsHymnGet(url); }
   catch (e) { throw new Error('无法连接（跨域限制或网络不可达）'); }
@@ -3258,7 +3365,7 @@ function songLibDsLyricWorthy(keyword){
 async function songLibDsFetchHymnLyric(keyword, bookId){
   const ckey = keyword + '|' + (bookId || 0), hit = songLibDsLyricCache.get(ckey);
   if (hit && Date.now() - hit.t < 300000) return hit.rows.map(x => Object.assign({}, x));
-  if (!songLibDeviceSignId) await songLibDsRegisterDevice();
+  if (!songLibDeviceSignId) await songLibDsEnsureDevice();
   let lastErr = null, data = null;
   for (const base of songLibDsLyricBases()) {
     try {
@@ -3951,7 +4058,7 @@ function clearSongLibBookSearch(){
 async function songLibDsCatGet(path, params){
   const base = songLibDsCfg().apiBase.trim().replace(/\/+$/, '');
   if (!base) throw new Error('未配置诗歌本接口地址');
-  if (!songLibDeviceSignId) await songLibDsRegisterDevice();
+  if (!songLibDeviceSignId) await songLibDsEnsureDevice();
   const url = new URL(base + path);
   Object.entries(params || {}).forEach(([k, v]) => url.searchParams.set(k, String(v)));
   let res, text;
@@ -3977,7 +4084,7 @@ async function songLibBookFetchSongs(bookId, key){
   if (!base) throw new Error('未配置诗歌本接口地址');
   const url = new URL(base + '/image/searchByName');
   url.searchParams.set('key', key || ''); url.searchParams.set('bookId', String(bookId)); url.searchParams.set('musicType', '0');
-  if (!songLibDeviceSignId) await songLibDsRegisterDevice();
+  if (!songLibDeviceSignId) await songLibDsEnsureDevice();
   let out;
   try { out = await songLibDsHymnGet(url); } catch (e) { throw new Error('无法连接（跨域限制或网络不可达）'); }
   if (!out.res.ok) throw new Error(`HTTP ${out.res.status}：${(out.data && (out.data.msg || out.data.message)) || out.text.slice(0, 100)}`);
@@ -6596,6 +6703,7 @@ function updateAdminUI() {
   if (b) {
     const lbl = isAdmin ? '管理员已登录（点此退出）'
       : isLeader ? `主领${leaderInfo && leaderInfo.name ? '：' + leaderInfo.name : ''}已登录（点此退出）`
+      : (isLoggedIn && leaderInfo && leaderInfo.status === 'unbound') ? '已登录，点此绑定你的名字'
       : isLoggedIn ? '已登录，等待管理员确认'
       : '登录 / 注册主领账号';
     b.classList.toggle('active', isLoggedIn); b.title = lbl; b.setAttribute('aria-label', lbl);
@@ -6618,6 +6726,17 @@ function slIsMissingTableErr(err) {
   const m = String(err.message || err.details || err.hint || '').toLowerCase(), c = String(err.code || '');
   return c === 'PGRST205' || c === '42P01' || m.includes('does not exist') || m.includes('schema cache') || m.includes('could not find the table');
 }
+// 这台设备的标识（共用主领账号用：名字绑定在设备上，下次登录自动认出来）。清掉浏览器数据会丢，丢了就重新绑定。
+function slDeviceId() {
+  let id = '';
+  try { id = localStorage.getItem('songlibDeviceId') || ''; } catch (e) { slDiag(e, 'slDeviceId.get'); }
+  if (!/^[\w-]{8,64}$/.test(id)) {
+    id = (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : ('d' + Date.now().toString(36) + Math.random().toString(36).slice(2, 12));
+    try { localStorage.setItem('songlibDeviceId', id); } catch (e) { slDiag(e, 'slDeviceId.set'); }
+  }
+  return id;
+}
+let songLibBindResume = null;   // 绑定名字之后接着打开选歌：{ wk }
 async function slResolveRole(session) {
   isAdmin = false; isLeader = false; leaderInfo = null; isLoggedIn = !!session;
   if (!session || !initSupabaseClient()) return;
@@ -6629,6 +6748,17 @@ async function slResolveRole(session) {
       throw a.error;
     }
     if (a.data) { isAdmin = true; try { localStorage.setItem(LS_ROLE_CACHE, JSON.stringify({ uid, role: 'admin' })); } catch (e) { slDiag(e, 'slResolveRole'); } return; }
+    // 共用主领账号：名字绑在设备上（leader_device_get 返回这台设备绑的名字，没绑过就是空）
+    const sh = await supabaseClient.from('leader_shared').select('user_id').eq('user_id', uid).maybeSingle();
+    if (!sh.error && sh.data) {
+      const g = await supabaseClient.rpc('leader_device_get', { p_device: slDeviceId() });
+      if (g.error) throw g.error;
+      const nm = String(g.data || '').trim();
+      leaderInfo = { status: nm ? 'approved' : 'unbound', name: nm, requested: '', shared: true };
+      isLeader = !!nm;
+      try { localStorage.setItem(LS_ROLE_CACHE, JSON.stringify({ uid, role: isLeader ? 'leader' : 'pending', info: leaderInfo })); } catch (e) { slDiag(e, 'slResolveRole.shared'); }
+      return;
+    }
     let p = await supabaseClient.from('leader_profiles').select('status,leader_name,requested_name').eq('user_id', uid).maybeSingle();
     if (p.error) throw p.error;
     if (!p.data) {   // 数据库触发器没建好 / 老账号：补一条待确认资料
@@ -6656,9 +6786,13 @@ async function syncAuthState() {
   await slResolveRole(data && data.session);
   updateAdminUI();
   if (isAdmin) slSongTagsMigrate();
+  if (!isAdmin && !isLeader && leaderInfo && leaderInfo.status === 'unbound' && window.LD) setTimeout(() => LD.openBind(), 600);   // 共用账号已登录但还没绑定名字：直接弹出来
 }
 async function onAdminBtnClick() {
   if (isLoggedIn) {
+    if (!isAdmin && !isLeader && leaderInfo && leaderInfo.status === 'unbound') {   // 共用账号：还没绑定名字
+      if (window.LD) LD.openBind(); return;
+    }
     if (!isAdmin && !isLeader) {   // 注册了但还没被确认
       const who = leaderInfo && (leaderInfo.name || leaderInfo.requested);
       const rejected = leaderInfo && leaderInfo.status === 'rejected';
@@ -6715,6 +6849,7 @@ async function doAdminLogin() {
     updateAdminUI();
     if (isAdmin) { showToast('✅ 已登录管理员'); slSongTagsMigrate(); }
     else if (isLeader) showToast(`✅ 已登录，主领：${leaderInfo.name}`);
+    else if (leaderInfo && leaderInfo.status === 'unbound') { if (window.LD) LD.openBind(); }
     else if (leaderInfo && leaderInfo.status === 'rejected') showToast('账号没有通过管理员确认，请联系管理员', 4000);
     else showToast('已登录，等管理员确认后就可以选歌了', 4000);
   } finally { btn.disabled = false; }
@@ -7208,7 +7343,7 @@ async function saveWeekPick(){
 // 主领保存：调数据库里的 leader_save_week_songs（会再检查一遍「已确认 + 本周主领是他」）
 async function leaderSaveWeekRemote(key, arr){
   if (!initSupabaseClient()) throw new Error('云端未连接');
-  const { error } = await supabaseClient.rpc('leader_save_week_songs', { p_week: key, p_songs: arr });
+  const { error } = await supabaseClient.rpc('leader_save_week_songs', leaderInfo && leaderInfo.shared ? { p_week: key, p_songs: arr, p_device: slDeviceId() } : { p_week: key, p_songs: arr });
   if (error) {
     if (/leader_save_week_songs|PGRST202|42883/i.test(getSupabaseErrorMessage(error) + (error.code || ''))) throw new Error('数据库还没升级：请管理员先在 Supabase 执行 supabase_leaders.sql');
     throw error;
@@ -7222,6 +7357,7 @@ async function leaderSaveWeekRemote(key, arr){
     const wasPending = songLibPendingPick;
     await _doAdminLogin.apply(this, arguments);
     if (slCanPick() && wasPending) { songLibPendingPick = false; const w = songLibPendingWeek; songLibPendingWeek = ''; songLibPickWeekSongs(w); }
+    else if (wasPending && leaderInfo && leaderInfo.status === 'unbound') { songLibBindResume = { wk: songLibPendingWeek }; songLibPendingWeek = ''; }   // 绑定好名字后再接着选歌
   };
   const _closeAdminLogin = closeAdminLogin;
   closeAdminLogin = function () {

@@ -188,7 +188,7 @@
     if (g('adminLoginTitle')) g('adminLoginTitle').textContent = reg ? '注册主领账号' : '登录';
     if (g('adminLoginSub')) g('adminLoginSub').textContent = reg
       ? '注册后要等管理员确认，确认之后才能选歌'
-      : '管理员和主领都从这里登录；管理员可编辑诗歌，主领可选本周诗歌';
+      : '管理员、主领（个人账号或共用账号）都从这里登录';
     if (g('ldRegBox')) g('ldRegBox').hidden = !reg;
     if (g('adminLoginSubmit')) g('adminLoginSubmit').textContent = reg ? '注册' : '登录';
     const pw = g('adminLoginPass');
@@ -250,7 +250,7 @@
   function submit() { if (mode === 'register') return register(); return doAdminLogin(); }
 
   // ───────── 管理员：主领账号管理 ─────────
-  const st = { rows: [], ok: false, missing: false, loading: null };
+  const st = { rows: [], devices: [], ok: false, missing: false, loading: null };
   const STATUS = { pending: '待确认', approved: '已通过', rejected: '已停用' };
   function pendingCount() { return isAdmin && st.ok ? st.rows.filter(r => r.status === 'pending').length : 0; }
   async function load() {
@@ -267,6 +267,10 @@
           return false;
         }
         st.rows = data || []; st.ok = true; st.missing = false;
+        try {   // 共用账号绑定的设备（没执行新版 SQL 时这张表不存在，忽略即可）
+          const d = await c.from('leader_devices').select('*').order('last_seen', { ascending: false });
+          st.devices = d.error ? [] : (d.data || []);
+        } catch (e2) { st.devices = []; diag(e2, 'load.devices'); }
         return true;
       } catch (e) { diag(e, 'load'); st.ok = false; return false; }
       finally { st.loading = null; try { if (window.slMoreRefresh) slMoreRefresh(); } catch (e) { diag(e, 'load.more'); } }
@@ -299,11 +303,23 @@
     $('ldNameList').innerHTML = names().map(n => `<option value="${esc(n)}"></option>`).join('');
     if (st.missing) { body.innerHTML = `<div class="ld-empty"><i class="ti ti-database-off"></i>数据库还没有开通主领账号<small>请先在 Supabase 的 SQL Editor 里执行 supabase_leaders.sql</small></div>`; return; }
     if (!st.ok) { body.innerHTML = `<div class="ld-empty"><i class="ti ti-cloud-off"></i>读取失败，请检查网络后重试<small><button type="button" class="ld-btn" data-act="reload">重试</button></small></div>`; return; }
-    if (!st.rows.length) { body.innerHTML = `<div class="ld-empty"><i class="ti ti-users"></i>还没有人注册<small>让主领在登录窗口里点「注册主领账号」即可</small></div>`; return; }
+    if (!st.rows.length && !st.devices.length) { body.innerHTML = `<div class="ld-empty"><i class="ti ti-users"></i>还没有人注册，也没有设备绑定<small>主领可以在登录窗口里「注册主领账号」，或用共用账号登录后绑定名字</small></div>`; return; }
     const sec = (title, rows) => rows.length ? `<div class="ld-sec">${title} · ${rows.length}</div>` + rows.map(rowHtml).join('') : '';
     body.innerHTML = sec('待确认', st.rows.filter(r => r.status === 'pending'))
       + sec('已通过', st.rows.filter(r => r.status === 'approved'))
-      + sec('已停用', st.rows.filter(r => r.status === 'rejected'));
+      + sec('已停用', st.rows.filter(r => r.status === 'rejected'))
+      + (st.devices.length ? `<div class="ld-sec">共用账号绑定的设备 · ${st.devices.length}</div>` + st.devices.map(devHtml).join('') : '');
+  }
+  function ago(t) {
+    const ms = Date.now() - new Date(t).getTime(); if (!isFinite(ms)) return '';
+    const m = Math.floor(ms / 60000);
+    return m < 2 ? '刚刚' : m < 60 ? m + ' 分钟前' : m < 1440 ? Math.floor(m / 60) + ' 小时前' : Math.floor(m / 1440) + ' 天前';
+  }
+  function devHtml(d) {
+    return `<div class="ld-row approved"><div class="ld-row-h"><span class="ld-mail">${esc(d.leader_name)}</span><span class="ld-badge">${ago(d.last_seen)}用过</span></div>
+      <div class="ld-row-m">绑定于 ${esc(String(d.bound_at || '').slice(0, 10))} · 设备 ${esc(String(d.device_id).slice(0, 8))}</div>
+      <label class="ld-row-n"><span>名字</span><input type="text" list="ldNameList" maxlength="20" value="${esc(d.leader_name)}" data-dname="${esc(d.device_id)}"></label>
+      <div class="ld-row-b"><button type="button" class="ld-btn" data-act="dev-rename" data-id="${esc(d.device_id)}">保存名字</button><button type="button" class="ld-btn warn" data-act="dev-unbind" data-id="${esc(d.device_id)}">解绑</button></div></div>`;
   }
   function rowHtml(r) {
     const inName = r.leader_name || r.requested_name || '';
@@ -324,6 +340,24 @@
   async function act(a, id) {
     if (a === 'reload') { await load(); renderMgr(); return; }
     const c = client(); if (!c || !isAdmin) return;
+    if (a === 'dev-rename' || a === 'dev-unbind') {
+      const dev = st.devices.find(x => x.device_id === id); if (!dev) return;
+      try {
+        let q;
+        if (a === 'dev-rename') {
+          const nm = (document.querySelector(`#ldMgrBody input[data-dname="${CSS.escape(id)}"]`) || {}).value;
+          if (!nm || !nm.trim()) { toast('名字不能为空'); return; }
+          q = c.from('leader_devices').update({ leader_name: nm.trim().slice(0, 20) }).eq('device_id', id).select('device_id');
+        } else {
+          if (!(await slConfirm(`解绑「${dev.leader_name}」这台设备？解绑后他再打开要重新选名字。`, { okText: '解绑', danger: true }))) return;
+          q = c.from('leader_devices').delete().eq('device_id', id).select('device_id');
+        }
+        const { data, error } = await q; if (error) throw error;
+        if (!data || !data.length) throw new Error('没有权限');
+        toast(a === 'dev-rename' ? '已保存名字' : '已解绑');
+      } catch (e) { diag(e, 'act.dev'); toast('操作失败：' + (e.message || e), 4500); }
+      await load(); renderMgr(); return;
+    }
     const row = st.rows.find(r => r.user_id === id); if (!row) return;
     const inp = document.querySelector(`#ldMgrBody input[data-name="${CSS.escape(id)}"]`);
     const name = inp ? inp.value.trim() : '';
@@ -361,6 +395,66 @@
     ov.classList.remove('open');
   }
 
+  // ───────── 共用账号：绑定名字到这台设备 ─────────
+  function bindEl() {
+    let ov = $('ldBindOverlay');
+    if (ov) return ov;
+    ov = document.createElement('div');
+    ov.className = 'modal-overlay'; ov.id = 'ldBindOverlay';
+    ov.setAttribute('onclick', 'LD.closeBind(event)');
+    ov.innerHTML = `<div class="ld-sheet" role="dialog" aria-modal="true" aria-labelledby="ldBindTitle" onclick="event.stopPropagation()">
+      <div class="picker-handle"></div>
+      <button type="button" class="ld-x" onclick="LD.closeBind()" aria-label="关闭"><i class="ti ti-x"></i></button>
+      <div class="ld-title" id="ldBindTitle">你是哪一位？</div>
+      <div class="ld-sub">选一次就好：名字会绑定在这台设备上，下次登录直接就是你，不用再选。<br>绑定后自己不能改，选错了请联系管理员解绑。</div>
+      <label class="admin-login-field" style="margin-top:6px"><i class="ti ti-microphone-2"></i><select id="ldBindName" aria-label="我是谁"></select></label>
+      <label class="admin-login-field" id="ldBindOtherWrap" hidden style="margin-top:12px"><i class="ti ti-pencil"></i><input id="ldBindOther" type="text" maxlength="20" placeholder="输入你的名字（和排班表一致）" autocomplete="off"></label>
+      <div class="admin-login-error" id="ldBindErr" role="alert"></div>
+      <button type="button" class="admin-login-submit" id="ldBindOk" style="margin-top:16px" onclick="LD.bind()">绑定到这台设备</button>
+    </div>`;
+    document.body.appendChild(ov);
+    $('ldBindName').addEventListener('change', () => { $('ldBindOtherWrap').hidden = $('ldBindName').value !== '__other'; if (!$('ldBindOtherWrap').hidden) $('ldBindOther').focus(); });
+    return ov;
+  }
+  function openBind() {
+    if (!leaderInfo || leaderInfo.status !== 'unbound') return;
+    bindEl();
+    $('ldBindName').innerHTML = `<option value="">请选择：我是谁</option>` + names().map(n => `<option value="${esc(n)}">${esc(n)}</option>`).join('') + `<option value="__other">其他（自己填名字）</option>`;
+    $('ldBindOtherWrap').hidden = true; $('ldBindErr').classList.remove('show');
+    $('ldBindOverlay').classList.add('open');
+  }
+  function closeBind(e) {
+    if (e && e.target !== e.currentTarget) return;
+    const ov = $('ldBindOverlay'); if (ov) ov.classList.remove('open');
+  }
+  async function bind() {
+    const c = client(); if (!c) { toast('无法连接 Supabase'); return; }
+    let name = $('ldBindName').value;
+    if (name === '__other') name = $('ldBindOther').value.trim();
+    const err = $('ldBindErr');
+    if (!name) { err.textContent = '请先选择你的名字'; err.classList.add('show'); return; }
+    if (!(await slConfirm(`绑定为「${name}」？绑定后这台设备下次登录直接就是「${name}」，自己不能改。`, { okText: '确认绑定', danger: false }))) return;
+    const btn = $('ldBindOk'); btn.disabled = true;
+    try {
+      const { data, error } = await c.rpc('leader_device_bind', { p_device: slDeviceId(), p_name: name });
+      if (error) {
+        const m = String(error.message || '');
+        if (/leader_device_bind|PGRST202|42883/.test(m + (error.code || ''))) throw new Error('数据库还没升级：请管理员先在 Supabase 执行 supabase_leaders.sql');
+        throw error;
+      }
+      const nm = String(data || name);
+      leaderInfo = { status: 'approved', name: nm, requested: '', shared: true }; isLeader = true;
+      try { localStorage.setItem('songlibRoleCache', JSON.stringify({ uid: (await c.auth.getSession()).data.session.user.id, role: 'leader', info: leaderInfo })); } catch (e) { diag(e, 'bind.cache'); }
+      closeBind(); updateAdminUI();
+      toast(`✅ 已绑定：${nm}，这台设备下次直接就是你`, 4000);
+      if (songLibBindResume) { const r = songLibBindResume; songLibBindResume = null; songLibPickWeekSongs(r.wk || ''); }
+    } catch (e) {
+      diag(e, 'bind');
+      err.textContent = String(e.message || e).replace(/^.*?exception:?\s*/i, ''); err.classList.add('show');
+      if (/已经绑定为/.test(err.textContent)) setTimeout(async () => { await syncAuthState(); closeBind(); }, 1500);
+    } finally { btn.disabled = false; }
+  }
+
   // 登录状态变化：管理员登录后读一次待确认的人数（「⋯」上显示红点）
   function onAuth() {
     if (isAdmin) load(); else { st.rows = []; st.ok = false; }
@@ -377,6 +471,6 @@
 
   window.LD = {
     names, weekLeaders, history, historyWeeks, canEditWeek, pickFilterHtml, openHistory, closeHistory,
-    setMode, submit, onAuth, pendingCount, openManage, closeManage, reload: load,
+    setMode, submit, onAuth, pendingCount, openManage, closeManage, reload: load, openBind, closeBind, bind,
   };
 })();
